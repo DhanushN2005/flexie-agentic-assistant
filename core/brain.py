@@ -38,6 +38,29 @@ _RATE_LIMIT_MARKERS = ("429", "rate limit", "too many requests")
 _NETWORK_MARKERS = ("broken pipe", "connection", "timeout", "timed out")
 
 
+_RAG_POOL = None
+_RAG_POOL_LOCK = threading.Lock()
+
+
+def _rag_pool():
+    """Process-wide worker pool for the (slow, network-bound) vector recall."""
+    global _RAG_POOL
+    if _RAG_POOL is None:
+        with _RAG_POOL_LOCK:
+            if _RAG_POOL is None:
+                from concurrent.futures import ThreadPoolExecutor
+                _RAG_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rag-recall")
+    return _RAG_POOL
+
+
+def _rag_budget() -> float:
+    """Max seconds a turn waits for vector recall (Config.RAG_VECTOR_BUDGET, default 1.0)."""
+    try:
+        return max(0.05, float(getattr(Config, "RAG_VECTOR_BUDGET", 1.0)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
 VISION_UNAVAILABLE_MSG = (
     "I couldn't get a vision model to look at the image right now, so I can't describe it. "
     "Check your Gemini key and connection, or say 'read my screen' and I'll read the text on it instead."
@@ -148,7 +171,7 @@ class Brain:
         back to the next provider is the retry.
         """
         timeout = self._request_timeout()
-        self.groq_model = getattr(Config, 'GROQ_MODEL', 'openai/gpt-oss-20b')
+        self.groq_model = getattr(Config, 'GROQ_MODEL', 'qwen/qwen3.8-27b')
         self.groq_client = None
         if Config.GROQ_API_KEY:
             try:
@@ -494,6 +517,22 @@ class Brain:
                 self._cache.move_to_end(key)
             return text
 
+    # Bumped by invalidate_cache(); an ask() that started before the bump must not cache its answer.
+    _cache_gen = 0
+
+    def invalidate_cache(self):
+        """Drop every cached answer (memory was remembered/forgotten, so old answers may be stale).
+
+        Without this a fact the user just asked to forget could still be served from the 45 s
+        response cache. Answers still being computed are not cached either (generation check).
+        """
+        lock = getattr(self, "_cache_lock", None)
+        if lock is None or getattr(self, "_cache", None) is None:
+            return
+        with lock:
+            self._cache.clear()
+            self._cache_gen += 1
+
     def _cache_put(self, key, text):
         limit = getattr(self, "_cache_max", 64)
         with self._cache_lock:
@@ -516,6 +555,7 @@ class Brain:
         ``_cache_ttl`` seconds and time-sensitive prompts bypass the cache entirely.
         """
         self._wait_providers()
+        gen = self._cache_gen
         key = self._cache_key(prompt, img_path, system_override, use_chat, use_rag, max_tokens, history)
         if key is not None:
             hit = self._cache_get(key)
@@ -544,7 +584,8 @@ class Brain:
                     continue
                 raise
 
-        if key is not None and isinstance(result, str) and result.strip() and not _is_failure_text(result):
+        if (key is not None and gen == self._cache_gen and isinstance(result, str)
+                and result.strip() and not _is_failure_text(result)):
             self._cache_put(key, result)
         return result
 
@@ -566,12 +607,22 @@ class Brain:
         """
         sys_p = system_override or self.system_prompt
 
-        if use_rag and self.context_compiler and self.vector_store and getattr(self.vector_store, "rag_available", True):
+        vs = getattr(self, "vector_store", None)
+        vector_ok = bool(vs) and getattr(vs, "rag_available", True)
+        mm_ok = bool(getattr(self, "memory_manager", None))
+        # Structured memory is in-RAM (microseconds) and must not depend on the vector store
+        # being up; the vector search is the only slow part (query embedding), so it runs
+        # concurrently with a deadline instead of blocking the turn.
+        if use_rag and self.context_compiler and (vector_ok or mm_ok):
             try:
-                episodes = self.vector_store.search_episodes(prompt, limit=5)
-                historical_data = "\n".join([str(e) for e in episodes]) if episodes else ""
+                vec_future = None
+                if vector_ok:
+                    try:
+                        vec_future = _rag_pool().submit(vs.search_episodes, prompt, 5)
+                    except Exception as _e:
+                        logging.debug("[core/brain.py] vector search not started: %s", _e)
                 mm_entries: list = []
-                if hasattr(self, 'memory_manager') and self.memory_manager:
+                if mm_ok:
                     try:
                         from core.memory_manager import MemoryCategory
                         mm_hits = self.memory_manager.search(
@@ -583,6 +634,17 @@ class Brain:
                         # thread (see ensure_maintenance_thread), never here.
                     except Exception as _e:
                         logging.debug("[core/brain.py] memory search failed: %s", _e)
+                episodes = []
+                if vec_future is not None:
+                    try:
+                        episodes = vec_future.result(timeout=_rag_budget()) or []
+                    except Exception as _e:  # timeout or search failure: answer without episodes
+                        vec_future.cancel()
+                        logging.debug("[core/brain.py] vector recall skipped: %s: %s", type(_e).__name__, _e)
+                # Only the text is useful to the model; ids/metadata are wasted prompt tokens.
+                historical_data = "\n".join(
+                    str(e.get("text", e)) if isinstance(e, dict) else str(e) for e in episodes
+                ) if episodes else ""
                 sys_p = self.context_compiler.compile(
                     sys_p, {"memory": historical_data, "memory_entries": mm_entries})
             except Exception as e:
@@ -632,7 +694,7 @@ class Brain:
                     logger.info("[Groq] Skipping oversized prompt (%d chars) - trying next provider", chars)
                     tried.add("groq")
                 else:
-                    main_model = getattr(self, 'groq_model', getattr(Config, 'GROQ_MODEL', 'openai/gpt-oss-20b'))
+                    main_model = getattr(self, 'groq_model', getattr(Config, 'GROQ_MODEL', 'qwen/qwen3.8-27b'))
                     chain.append(("groq", _oc(groq_client, main_model)))
                     # Groq rate limits (and tool-call glitches) are per MODEL: try its sibling models
                     # before giving up on the provider.
@@ -658,9 +720,56 @@ class Brain:
                 tried.update(n for n, _ in chain if n != "gemini")
                 chain = [(n, c) for n, c in chain if n == "gemini"]
 
-            for name, call in chain:
-                if active not in ("auto", name) or not self._circuit_allows(name):
-                    continue
+            eligible = [
+                (name, call) for name, call in chain
+                if active in ("auto", name) and self._circuit_allows(name)
+            ]
+            hedge_delay = float(getattr(Config, "HEDGE_DELAY", 2.5))
+            if active == "auto" and hedge_delay > 0 and len(eligible) >= 2 and not img_path:
+                from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+                name1, call1 = eligible[0]
+                name2, call2 = eligible[1]
+                # Only hedge across distinct providers (avoid hammering same provider RPM on 1st call)
+                if name1 != name2:
+                    tried.add(name1)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        f1 = pool.submit(call1)
+                        done, _ = wait({f1}, timeout=hedge_delay)
+                        if f1 in done:
+                            try:
+                                text1 = f1.result()
+                            except Exception:
+                                text1 = None
+                            self._report(name1, bool(text1 and str(text1).strip()), "" if text1 else "no result")
+                            if accept(text1):
+                                return text1
+                        else:
+                            # Primary is slow: launch hedged backup in parallel
+                            tried.add(name2)
+                            f2 = pool.submit(call2)
+                            done2, pending2 = wait({f1, f2}, return_when=FIRST_COMPLETED)
+                            for fut in done2:
+                                pname = name1 if fut is f1 else name2
+                                try:
+                                    t_res = fut.result()
+                                except Exception:
+                                    t_res = None
+                                self._report(pname, bool(t_res and str(t_res).strip()), "" if t_res else "no result")
+                                if accept(t_res):
+                                    return t_res
+                            # Check the remaining future if the first finisher failed
+                            for fut in pending2:
+                                pname = name1 if fut is f1 else name2
+                                try:
+                                    t_res = fut.result(timeout=max(1.0, self._request_timeout() - hedge_delay))
+                                except Exception:
+                                    t_res = None
+                                self._report(pname, bool(t_res and str(t_res).strip()), "" if t_res else "no result")
+                                if accept(t_res):
+                                    return t_res
+                    eligible = eligible[2:]
+
+            for name, call in eligible:
                 tried.add(name)
                 text = call()
                 self._report(name, bool(text and str(text).strip()), "" if text else "no result")

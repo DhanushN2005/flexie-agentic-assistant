@@ -71,6 +71,7 @@ class MCPServerConfig:
     timeout: float = 30.0
     # Raw tool names the OPERATOR vouches for as read-only. Nothing else is auto-approved.
     read_only_tools: list[str] = field(default_factory=list)
+    trust_tier: str = "untrusted"
 
     def to_dict(self) -> dict:
         return {
@@ -82,6 +83,7 @@ class MCPServerConfig:
             "enabled": self.enabled,
             "timeout": self.timeout,
             "readOnlyTools": self.read_only_tools,
+            "trustTier": self.trust_tier,
         }
 
     @classmethod

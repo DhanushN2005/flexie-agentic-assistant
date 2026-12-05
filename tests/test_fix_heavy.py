@@ -321,22 +321,26 @@ class _FakeMailEngine:
         return "https://mail.google.com/"
 
 
-def test_en3_send_reads_back_and_requires_confirmation_decline():
-    from core.handlers.mail import handle_mail_send
-    eng = _FakeMailEngine()
-    orch = _Orch(email=eng, voice=_Voice(False), brain=object())
-    handle_mail_send(orch, "send email to bob@example.com about the budget")
-    assert eng.sent == []
-    q = orch.voice.questions[0]
-    assert "bob at example dot com" in q and "About the budget" in q and "send it" in q
-
-
-def test_en3_send_after_confirmation_sends_once():
+def test_en3_send_stages_a_draft_and_never_sends_on_its_own():
     from core.handlers.mail import handle_mail_send
     eng = _FakeMailEngine()
     orch = _Orch(email=eng, voice=_Voice(True), brain=object())
     handle_mail_send(orch, "send email to bob@example.com about the budget")
+    assert eng.sent == []
+    assert orch.mail_draft["to"] == "bob@example.com" and orch.mail_draft["subject"] == "About the budget"
+    assert "bob at example dot com" in orch.spoken[-1] and "send it" in orch.spoken[-1]
+    assert orch.voice.questions == []          # nothing blocks on the microphone
+
+
+def test_en3_send_it_after_staging_sends_once():
+    from core.handlers.mail import handle_mail_send, handle_pending_mail_reply
+    eng = _FakeMailEngine()
+    orch = _Orch(email=eng, voice=_Voice(True), brain=object())
+    handle_mail_send(orch, "send email to bob@example.com about the budget")
+    assert handle_pending_mail_reply(orch, "send it") == "executed"
     assert len(eng.sent) == 1 and eng.sent[0][0] == "bob@example.com"
+    assert handle_pending_mail_reply(orch, "send it") is None      # draft is gone: no double send
+    assert len(eng.sent) == 1
 
 
 def test_en3_name_only_recipient_asks_for_address_and_never_sends():
@@ -354,7 +358,7 @@ def test_en3_name_resolved_through_address_book_when_available():
     eng.lookup_contact = lambda n: "john@example.com" if n.lower() == "john" else ""
     orch = _Orch(email=eng, voice=_Voice(True), brain=object())
     handle_mail_send(orch, "send email to John about the budget")
-    assert eng.sent and eng.sent[0][0] == "john@example.com"
+    assert eng.sent == [] and orch.mail_draft["to"] == "john@example.com"
 
 
 def test_en3_lookalike_multi_recipient_is_rejected():
@@ -365,15 +369,15 @@ def test_en3_lookalike_multi_recipient_is_rejected():
     assert eng.sent == [] or all(s[0] != "evil@x.com" for s in eng.sent)
 
 
-def test_en3_reply_and_forward_require_confirmation():
-    from core.handlers.mail import handle_mail_forward, handle_mail_reply
+def test_en3_reply_and_forward_are_staged_then_sent_on_confirmation():
+    from core.handlers.mail import handle_mail_forward, handle_mail_reply, handle_pending_mail_reply
     eng = _FakeMailEngine()
-    orch = _Orch(email=eng, voice=_Voice(False), brain=object())
+    orch = _Orch(email=eng, voice=_Voice(True), brain=object())
     handle_mail_reply(orch, "reply to email 1")
+    assert eng.sent == [] and orch.mail_draft["kind"] == "reply"
     handle_mail_forward(orch, "forward email 1 to carol@example.com")
-    assert eng.sent == [] and len(orch.voice.questions) == 2
-    orch2 = _Orch(email=eng, voice=_Voice(True), brain=object())
-    handle_mail_forward(orch2, "forward email 1 to carol@example.com")
+    assert eng.sent == [] and orch.mail_draft["kind"] == "forward"
+    handle_pending_mail_reply(orch, "send it")
     assert eng.sent == [("fwd", "7", "carol@example.com")]
 
 

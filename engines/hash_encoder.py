@@ -8,10 +8,10 @@ class HashEncoderEngine:
     """Hash and encoding tools — no API needed."""
 
     def md5(self, text: str) -> str:
-        return f"MD5: {hashlib.md5(text.encode()).hexdigest()}"
+        return f"MD5: {hashlib.md5(text.encode(), usedforsecurity=False).hexdigest()}"
 
     def sha1(self, text: str) -> str:
-        return f"SHA-1: {hashlib.sha1(text.encode()).hexdigest()}"
+        return f"SHA-1: {hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest()}"
 
     def sha256(self, text: str) -> str:
         return f"SHA-256: {hashlib.sha256(text.encode()).hexdigest()}"

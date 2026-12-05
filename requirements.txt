@@ -27,21 +27,22 @@ screen-brightness-control>=0.22.0
 # Windows Audio
 pycaw>=20230407
 comtypes>=1.2.0
+pywin32>=306; sys_platform == "win32"   # pythoncom (action worker COM init); was only pulled in via pyttsx3
 
 # Web & HTTP
-requests>=2.32.0
+requests>=2.33.0
 websockets>=12.0,<17.0.0
 ddgs>=8.0.0  # successor of duckduckgo-search (renamed upstream)
 
 # Environment & Config
-python-dotenv>=1.0.0
+python-dotenv>=1.2.2
 
 # Image Processing
-pillow>=10.0.0
+pillow>=12.3.0
 pytesseract>=0.3.10
 
 # PDF Reading (pypdf is BSD-3-Clause, compatible with this project's MIT license)
-pypdf>=4.0.0,<7.0.0
+pypdf>=6.21.4,<7.0.0
 
 # UI
 PyQt6>=6.5.0
@@ -84,3 +85,6 @@ webrtcvad-wheels>=2.0.10
 #   re-test stealth args in engines/browser.py.
 # openai 1.x -> 2.x: client init + error types changed; check
 #   core/brain.py::_ask_openai_compatible after bumping.
+
+# mobile gateway: local CA / HTTPS certificate
+cryptography>=46.0.0

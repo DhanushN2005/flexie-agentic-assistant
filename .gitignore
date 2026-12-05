@@ -10,6 +10,7 @@ venv/
 startup.log
 flexie_activity.log
 flexie_telemetry.log
+*.log.*.tmp
 
 # Databases & state
 *.db
@@ -80,3 +81,11 @@ data/automation_jobs.json
 data/knowledge_index.json
 data/research/
 extension/pairing.key
+
+# mobile gateway (device tokens, audit log)
+.flexie_mobile.json
+logs/mobile_access.log
+.flexie_mobile_certs/
+.venv-gateway/
+.tmp_audit/
+.flexie_agent_shadow.jsonl

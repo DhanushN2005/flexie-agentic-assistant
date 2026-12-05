@@ -25,6 +25,27 @@ class ContextCompiler:
             return None
         return f"{key}: {value}"
 
+    @staticmethod
+    def _dedupe_lines(text: str) -> str:
+        """Drop repeated lines (the same fact is stored in several stores and recalled twice).
+
+        Case/whitespace-insensitive and order-preserving, so the highest-ranked copy wins
+        and the 6000-char cap is spent on distinct facts. A "key: value" line is also
+        dropped when its value is already present as a complete earlier line.
+        """
+        seen: set[str] = set()
+        out: list[str] = []
+        for line in text.split("\n"):
+            norm = " ".join(line.lower().split())
+            if not norm or norm in seen:
+                continue
+            seen.add(norm)
+            _, sep, tail = norm.partition(": ")
+            if sep and tail in seen:
+                continue
+            out.append(line)
+        return "\n".join(out)
+
     def compile(self, system_prompt: str, context: dict[str, Any]) -> str:
         """Injects contextual data into the system prompt as a delimited, untrusted block.
 
@@ -38,7 +59,7 @@ class ContextCompiler:
         if entries:
             lines = [ln for ln in (self._entry_line(e) for e in entries) if ln]
             memory = "\n".join(filter(None, [memory, *lines]))
-        memory = str(memory).strip()
+        memory = self._dedupe_lines(str(memory)).strip()
         if not memory:
             return system_prompt
         # The data must not be able to close the fence early.

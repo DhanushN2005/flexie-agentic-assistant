@@ -249,7 +249,6 @@ def create_app(orch: Any = None) -> FastAPI:
 
     @app.post("/page-assist", dependencies=[Depends(verify_token)])
     @app.post("/api/flexie/page-assistant", dependencies=[Depends(verify_token)])
-    @app.post("/api/jarvis/page-assistant", dependencies=[Depends(verify_token)])
     def page_assistant(payload: PageAssistRequest):
         prompt = (
             f"You are Flexie, assisting the user with their active web browser page.\n"
@@ -317,7 +316,6 @@ def create_app(orch: Any = None) -> FastAPI:
 
     @app.post("/command", dependencies=[Depends(verify_token)])
     @app.post("/api/flexie/commands", dependencies=[Depends(verify_token)])
-    @app.post("/api/jarvis/commands", dependencies=[Depends(verify_token)])
     def run_command(payload: CommandRequest):
         cmd = payload.command.strip()
         if not cmd:
@@ -340,7 +338,6 @@ def create_app(orch: Any = None) -> FastAPI:
         return {"status": "dispatched", "command": cmd}
 
     @app.get("/api/flexie/status", dependencies=[Depends(verify_token)])
-    @app.get("/api/jarvis/status", dependencies=[Depends(verify_token)])
     def get_status():
         info: dict[str, Any] = {
             "mode": getattr(orch, "current_mode", "general") if orch else "unknown",
@@ -353,7 +350,6 @@ def create_app(orch: Any = None) -> FastAPI:
         return info
 
     @app.get("/api/flexie/usage", dependencies=[Depends(verify_token)])
-    @app.get("/api/jarvis/usage", dependencies=[Depends(verify_token)])
     def usage(limit: int = Query(20, ge=1, le=100)):
         """Token / cost / latency totals for LLM calls, plus the most recent commands."""
         from core.telemetry.usage import get_tracker
@@ -362,7 +358,6 @@ def create_app(orch: Any = None) -> FastAPI:
         return {"summary": tracker.summary(), "recent_commands": tracker.recent_commands(max(1, min(limit, 100)))}
 
     @app.get("/api/flexie/jobs", dependencies=[Depends(verify_token)])
-    @app.get("/api/jarvis/jobs", dependencies=[Depends(verify_token)])
     def get_jobs():
         if orch and hasattr(orch, "job_manager") and orch.job_manager:
             jobs = orch.job_manager.store.list_all()
@@ -395,12 +390,10 @@ def create_app(orch: Any = None) -> FastAPI:
         return {"status": verb, "success": True}
 
     @app.post("/api/flexie/approve", dependencies=[Depends(verify_token)])
-    @app.post("/api/jarvis/approve", dependencies=[Depends(verify_token)])
     def approve_action(payload: ApprovalRequestPayload):
         return _resolve(payload, True)
 
     @app.post("/api/flexie/reject", dependencies=[Depends(verify_token)])
-    @app.post("/api/jarvis/reject", dependencies=[Depends(verify_token)])
     def reject_action(payload: ApprovalRequestPayload):
         return _resolve(payload, False)
 
@@ -553,7 +546,6 @@ def create_app(orch: Any = None) -> FastAPI:
     # ─────────────────────────────────────────────────────────────────────
 
     @app.get("/api/flexie/events", dependencies=[Depends(verify_token)])
-    @app.get("/api/jarvis/events", dependencies=[Depends(verify_token)])
     async def event_stream(request: Request) -> StreamingResponse:
         global _sse_clients
         with _sse_lock:

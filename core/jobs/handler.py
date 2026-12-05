@@ -11,6 +11,10 @@ from typing import Any
 from core.jobs.manager import JobManager
 from utils.config import Config
 
+_STATUS_ONLY = re.compile(
+    r"^(?:please\s+)?(?:(?:tell|show|give)\s+me\s+)?(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:current\s+)?"
+    r"(?:status|progress)(?:\s+of\s+(?:the\s+|my\s+|that\s+)?(?:project|build|job|app))?\s*[?.!]*$", re.IGNORECASE)
+
 logger = logging.getLogger("flexie.jobs.handler")
 
 
@@ -92,6 +96,11 @@ def handle_job_intent(orch: Any, intent: str, command: str) -> bool:
 
     command = (command or "").strip()
 
+    # A status question is not a build request. The LLM router once filed "tell me the status" under dev_build and
+    # Flexie started a junk "System Status Dashboard" job whose failures were then reported as the user's project.
+    if intent in ("dev_build", "build_project") and _STATUS_ONLY.match(command):
+        intent = "job_status"
+
     if intent in ("dev_build", "build_project"):
         from core.jobs.models import JobStatus
 
@@ -124,6 +133,12 @@ def handle_job_intent(orch: Any, intent: str, command: str) -> bool:
                 f"A build for '{_active.title}' is already in progress. "
                 "Say 'build status' to check it or 'cancel build' to stop it first."
             )
+            return True
+
+        # Complexity gate: a real project may belong with an external coding agent (Antigravity / Claude Code).
+        # Small code, "no agent installed" and FLEXIE_CODING_AGENT_ENABLED=0 all fall through to Flexie's own build.
+        from core.handlers.coding_agent import maybe_route_build
+        if maybe_route_build(orch, command):
             return True
 
         cleaned = re.sub(

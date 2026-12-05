@@ -53,7 +53,7 @@ def unique_key(prefix: str, text: str) -> str:
     The process-wide counter matters on Windows, where the clock can return the same
     ``time_ns`` for consecutive calls.
     """
-    digest = hashlib.sha1((text or "").encode("utf-8", "replace")).hexdigest()[:6]
+    digest = hashlib.sha1((text or "").encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:6]
     return f"{prefix}_{time.time_ns()}_{digest}_{next(_COUNTER)}"
 
 
@@ -63,6 +63,15 @@ class MemoryFacade:
 
     def _store(self, name: str):
         return getattr(self.orch, name, None)
+
+    def _invalidate_answers(self):
+        """Drop the brain's cached answers: they may quote a fact that was just changed or forgotten."""
+        inv = getattr(getattr(self.orch, "brain", None), "invalidate_cache", None)
+        if callable(inv):
+            try:
+                inv()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[MEMORY] answer-cache invalidation failed: %s", e)
 
     def _brain_vectors(self):
         return getattr(getattr(self.orch, "brain", None), "vector_store", None)
@@ -112,6 +121,7 @@ class MemoryFacade:
             if vs:
                 _try("vector_store", lambda: vs.add_episode(
                     unique_key("fact", raw_fact), raw_fact, {"source": source}))
+        self._invalidate_answers()
         return written
 
     def forget(self, target: str) -> ForgetReport:
@@ -213,4 +223,5 @@ class MemoryFacade:
                 report.errors["wiki"] = str(e)
                 report.unreachable.append("wiki")
                 logger.warning("[MEMORY] wiki rewrite after forget failed: %s", e)
+        self._invalidate_answers()
         return report

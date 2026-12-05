@@ -26,12 +26,42 @@ def handle_dev_explain(orch):
     return True
 
 
+import threading
+import time
+
+_BRIEFING_TTL_SECS = 300.0
+_BRIEFING_LOCK = threading.Lock()
+_BRIEFING_CACHE: dict = {"ts": 0.0, "text": ""}
+
+
+def prewarm_briefing(orch) -> None:
+    """Populate the morning digest cache in the background."""
+    try:
+        text = orch._get_briefing()
+        if text:
+            with _BRIEFING_LOCK:
+                _BRIEFING_CACHE["ts"] = time.time()
+                _BRIEFING_CACHE["text"] = text
+    except Exception:
+        pass
+
+
 def handle_briefing(orch):
     if orch.current_mode in ("focus", "minimal"):
         orch.speak("Standby.")
         return True
+    now = time.time()
+    with _BRIEFING_LOCK:
+        cached = _BRIEFING_CACHE["text"] if (now - _BRIEFING_CACHE["ts"]) < _BRIEFING_TTL_SECS else ""
+    if cached:
+        orch.speak(cached)
+        return True
     orch.speak(f"Getting your daily briefing ready, {Config.USER_NAME}...")
-    orch.speak(orch._get_briefing())
+    text = orch._get_briefing()
+    with _BRIEFING_LOCK:
+        _BRIEFING_CACHE["ts"] = time.time()
+        _BRIEFING_CACHE["text"] = text
+    orch.speak(text)
     return True
 
 

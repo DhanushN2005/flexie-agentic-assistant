@@ -354,7 +354,7 @@ def inject(monkeypatch, name, obj):
 
 
 def test_dispatch_search_intent(monkeypatch):
-    monkeypatch.setattr("core.handlers.search.subprocess.Popen", lambda *a, **k: None)
+    monkeypatch.setattr("core.handlers.search.open_url_in_chrome", lambda *a, **k: True)
     orch = make_orch()
     handled = dispatch_intent(orch, "search", "search for quantum physics", False)
     assert handled is True
@@ -363,7 +363,7 @@ def test_dispatch_search_intent(monkeypatch):
 
 
 def test_dispatch_search_strips_all_trigger_words(monkeypatch):
-    monkeypatch.setattr("core.handlers.search.subprocess.Popen", lambda *a, **k: None)
+    monkeypatch.setattr("core.handlers.search.open_url_in_chrome", lambda *a, **k: True)
     orch = make_orch()
     handled = dispatch_intent(orch, "search", "google search cats", False)
     assert handled is True

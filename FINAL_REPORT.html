@@ -74,7 +74,7 @@
 <div class="callout">
   <strong>Read this first.</strong> Every benchmark and eval here uses a fake model and stubbed tool bodies.
   Nothing was run against a live LLM, voice session, browser extension or GitHub Actions, and there is no head-to-head
-  with OpenJarvis (it was not run, and no published numbers were found). See <a href="#limits">What is not done or not measured</a>.
+  with any other framework. See <a href="#limits">What is not done or not measured</a>.
 </div>
 
 <h2>1. Speed (deterministic stack, per call)</h2>
@@ -157,7 +157,7 @@ python -m core.telemetry.report --json</pre>
 <ul>
   <li>Plan quality, tool selection and task success with a real model. The Brain's JSON tool protocol is untested against a real (especially small local) model.</li>
   <li>Real token and cost numbers: telemetry exists now, but nothing has run through it with a live model yet.</li>
-  <li>Any comparison with OpenJarvis or another framework.</li>
+  <li>Any comparison with another framework.</li>
   <li>Voice approval, the browser extension, desktop and browser automation, full orchestrator startup, and a GitHub Actions run.</li>
 </ul></div>
 <div><h3><span class="pill warn">Still open</span></h3>
@@ -192,7 +192,7 @@ python -m evals.agent_run          # agent evals (43 tasks), also a CI gate
 python -m evals.bench              # speed benchmark, writes evals/results/bench-*.json and .md
 python -m core.telemetry.report    # token / cost report from the telemetry database</pre>
 
-<footer>Generated from the repository state on 2026-11-18. Source data: <code>evals/results/bench-20261118-141406.json</code> and the saved full test run output. Companion files: <code>BENCHMARK_REPORT.md</code>, <code>docs/OPENJARVIS_ADAPTATION.md</code> (section 11).</footer>
+<footer>Generated from the repository state on 2026-11-18. Source data: <code>evals/results/bench-20261118-141406.json</code> and the saved full test run output. Companion files: <code>BENCHMARK_REPORT.md</code>.</footer>
 </div>
 </body>
 </html>

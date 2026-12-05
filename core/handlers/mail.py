@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -42,6 +43,12 @@ def _email(orch):
     if e is None:
         raise AttributeError("EmailEngine not wired to orchestrator (orch.email is None).")
     return e
+
+
+def _readable(message) -> str:
+    """The message text a person would read: quotes, signatures, footers and address blocks removed."""
+    from engines.mail_clean import email_text
+    return email_text(message)
 
 
 def _brain(orch):
@@ -74,16 +81,110 @@ def _spoken_address(addr: str) -> str:
     return addr.replace("@", " at ").replace(".", " dot ")
 
 
-def _confirm_send(orch, action: str, to_addr: str, subject: str) -> bool:
-    """Read back recipient + subject and require an explicit voice confirmation (fails closed)."""
-    voice = getattr(orch, "voice", None)
-    if voice is None or not hasattr(voice, "confirm"):
-        orch.speak("I cannot confirm by voice right now, so I did not send anything.")
-        return False
-    ok = voice.confirm(f"{action} To {_spoken_address(to_addr)}, subject {subject or 'no subject'} - send it?")
-    if not ok:
-        orch.speak("Okay, I did not send it.")
-    return bool(ok)
+DRAFT_TTL_SECONDS = 180.0
+
+
+def _stage_draft(orch, kind: str, to_addr: str, subject: str, body: str, **extra) -> bool:
+    """Hold an outgoing email for the user's decision. Never blocks the action worker and never sends.
+
+    The next message decides it: "send it", "cancel", "show it", "change it to ...". See ``handle_pending_mail_reply``.
+    """
+    orch.mail_draft = {"kind": kind, "to": to_addr, "subject": subject, "body": body,
+                       "since": time.monotonic(), **extra}
+    orch.send_to_ui("MAIL_COMPOSE_PREVIEW", {"to": to_addr, "subject": subject, "body": body})
+    orch.speak(f"Draft ready. To {_spoken_address(to_addr)}, subject {subject or 'no subject'}. "
+               "Say send it, cancel, or change it to something else.")
+    return True
+
+
+_FILLER = r"(?:please\s+|ok(?:ay)?\s+|yes\s+|yeah\s+|confirm\s+|and\s+|then\s+)*"
+_SEND_RE = re.compile(
+    r"^" + _FILLER + r"(?:send(?:\s+(?:it|this|that|the\s+(?:mail|email|message)|mail|email|message))?(?:\s+now)?"
+    r"|yes|yeah|yep|go\s+ahead|do\s+it|confirm|approve)\s*[.!]?$", re.I)
+_CANCEL_RE = re.compile(
+    r"^(?:please\s+)?(?:cancel(?:\s+(?:it|that|the\s+(?:mail|email|draft)))?|discard(?:\s+(?:it|the\s+draft))?"
+    r"|don'?t\s+send(?:\s+it)?|no|nope|never\s*mind|forget\s+it|abort|delete\s+(?:it|the\s+draft))\s*[.!]?$", re.I)
+_SHOW_RE = re.compile(
+    r"^(?:please\s+)?(?:read\s+(?:it|that|the\s+(?:mail|email|draft))(?:\s+back)?|show(?:\s+me)?\s+(?:it|the\s+(?:mail|email|draft))"
+    r"|what\s+does\s+it\s+say)\s*[.!?]?$", re.I)
+_SAVE_RE = re.compile(r"^(?:please\s+)?save\s+(?:it\s+)?(?:as\s+)?(?:a\s+)?draft\s*[.!]?$", re.I)
+_EDIT_SUBJECT_RE = re.compile(r"^(?:change|set|make|update)\s+(?:the\s+)?subject\s+(?:to|as|say)?\s*(.+)$", re.I)
+_EDIT_BODY_RE = re.compile(
+    r"^(?:change|edit|make|update|rewrite)\s+(?:it|the\s+(?:mail|email|body|message|text))?\s*(?:to|so\s+it\s+says?|say|saying)\s+(.+)$", re.I)
+
+
+def _live_draft(orch):
+    d = getattr(orch, "mail_draft", None)
+    if not isinstance(d, dict):
+        return None
+    if time.monotonic() - d.get("since", 0.0) > DRAFT_TTL_SECONDS:
+        orch.mail_draft = None
+        return None
+    return d
+
+
+def _send_staged(orch, d: dict) -> bool:
+    eng = _email(orch)
+    kind = d.get("kind", "send")
+    if kind == "reply":
+        result = eng.reply_email(to=d["to"], body=d["body"], subject=d.get("orig_subject"))
+    elif kind == "forward":
+        result = eng.forward_email(d["email_id"], d["to"], d.get("body", ""))
+    else:
+        result = eng.send_email(to=d["to"], subject=d["subject"], body=d["body"])
+    orch.mail_draft = None
+    orch.speak(result)
+    orch.send_to_ui("MAIL_SENT", {"to": d["to"], "subject": d["subject"], "body": d["body"]})
+    return True
+
+
+def handle_pending_mail_reply(orch, command: str):
+    """Answer to a staged email. Returns a status string when consumed, or None to let normal routing continue."""
+    d = _live_draft(orch)
+    if d is None:
+        return None
+    text = (command or "").strip()
+    if not text:
+        return None
+    try:
+        if _SEND_RE.match(text):
+            _send_staged(orch, d)
+            return "executed"
+        if _CANCEL_RE.match(text):
+            orch.mail_draft = None
+            orch.speak("Okay, I discarded the draft. Nothing was sent.")
+            return "cancelled"
+        if _SHOW_RE.match(text):
+            orch.speak(f"To {_spoken_address(d['to'])}. Subject: {d['subject'] or 'none'}. {d['body']}")
+            return "executed"
+        if _SAVE_RE.match(text):
+            result = _email(orch).save_draft(d["to"], d["subject"], d["body"])
+            orch.mail_draft = None
+            orch.speak(result if isinstance(result, str) and result else "Saved as a draft. Nothing was sent.")
+            return "executed"
+        m = _EDIT_SUBJECT_RE.match(text)
+        if m:
+            d["subject"], d["since"] = m.group(1).strip(), time.monotonic()
+            orch.speak(f"Subject is now {d['subject']}. Say send it when you are ready.")
+            return "executed"
+        m = _EDIT_BODY_RE.match(text)
+        if m and d.get("kind") != "forward":
+            d["body"], d["since"] = m.group(1).strip(), time.monotonic()
+            orch.speak("Updated the message. Say send it when you are ready.")
+            return "executed"
+    except Exception as e:  # noqa: BLE001
+        log.error("pending mail reply failed: %s", e)
+        orch.speak(f"I could not complete that: {e}")
+        return "failed"
+    return None
+
+
+def handle_mail_send_pending(orch, c: str) -> bool:
+    """"send it" / "send the mail" arrived with no draft staged: say so instead of improvising a plan."""
+    if _live_draft(orch) is not None:
+        return handle_pending_mail_reply(orch, c) is not None
+    orch.speak("There is no email waiting to be sent. Say send email to an address about a topic, and I will draft it first.")
+    return True
 
 
 def _resolve_recipient(orch, eng, c: str) -> tuple[str, str]:
@@ -175,13 +276,24 @@ def handle_mail_read(orch, c: str) -> bool:
     # "open that mail" / "open it" → read the most recent email in the last inbox
     if not idx and any(w in c for w in ("that", "it", "this")) and getattr(eng, "_last_inbox", None):
         idx = 1
+    if not idx and any(w in c for w in ("last", "latest", "recent", "newest")):
+        recent = eng.get_all_emails(count=1)
+        if recent and "error" not in recent[0]:
+            e = recent[-1]
+            orch.speak(
+                f"Latest email — from {e['from']}, "
+                f"subject: {e['subject']}. "
+                f"Body: {_readable(e)[:500]}"
+            )
+            orch.send_to_ui("MAIL_READ", e)
+            return True
     if idx and eng._last_inbox:
         email_obj = eng.get_email_by_index(idx)
         if email_obj:
             orch.speak(
                 f"Email {idx} — from {email_obj['from']}, "
                 f"subject: {email_obj['subject']}. "
-                f"Body: {email_obj['body'][:500]}"
+                f"Body: {_readable(email_obj)[:500]}"
             )
             eng.mark_as_read(email_obj["id"])
             orch.send_to_ui("MAIL_READ", email_obj)
@@ -189,7 +301,7 @@ def handle_mail_read(orch, c: str) -> bool:
 
     # No index — search by sender/keyword
     keyword = re.sub(
-        r"\b(read|open|show|email|mail|from|by|the|an?)\b", "", c, flags=re.I
+        r"\b(check|read|open|show|get|fetch|email|mail|from|by|the|my|last|latest|recent|an?)\b", "", c, flags=re.I
     ).strip()
     if keyword:
         results = eng.search_emails(keyword, count=3)
@@ -197,7 +309,7 @@ def handle_mail_read(orch, c: str) -> bool:
             e = results[0]
             orch.speak(
                 f"Found email from {e['from']}, subject: {e['subject']}. "
-                f"Body: {e['body'][:500]}"
+                f"Body: {_readable(e)[:500]}"
             )
             eng.mark_as_read(e["id"])
             orch.send_to_ui("MAIL_READ", e)
@@ -242,12 +354,7 @@ def handle_mail_send(orch, c: str) -> bool:
         webbrowser.open(url)
         return True
 
-    if not _confirm_send(orch, "Ready to send.", to_addr, subject):
-        return True
-    result = eng.send_email(to=to_addr, subject=subject, body=body)
-    orch.speak(result)
-    orch.send_to_ui("MAIL_SENT", {"to": to_addr, "subject": subject, "body": body})
-    return True
+    return _stage_draft(orch, "send", to_addr, subject, body)
 
 
 def handle_mail_reply(orch, c: str) -> bool:
@@ -280,12 +387,7 @@ def handle_mail_reply(orch, c: str) -> bool:
         return True
     subj = target.get("subject") or ""
     subj = subj if subj.lower().startswith("re:") else f"Re: {subj}"
-    if not _confirm_send(orch, "Ready to reply.", reply_to, subj):
-        return True
-    result = eng.reply_email(to=reply_to, body=body, subject=target.get("subject"))
-    orch.speak(result)
-    orch.send_to_ui("MAIL_SENT", {"to": target["from"], "subject": f"Re: {target.get('subject','')}", "body": body})
-    return True
+    return _stage_draft(orch, "reply", reply_to, subj, body, orig_subject=target.get("subject"))
 
 
 def handle_mail_forward(orch, c: str) -> bool:
@@ -307,11 +409,7 @@ def handle_mail_forward(orch, c: str) -> bool:
     note_match = re.search(r"\b(?:note|saying|with note|adding)\s+(.+)", c, re.I)
     note = note_match.group(1).strip() if note_match else ""
 
-    if not _confirm_send(orch, "Ready to forward.", to_addr, f"Fwd: {target.get('subject', '')}"):
-        return True
-    result = eng.forward_email(target["id"], to_addr, note)
-    orch.speak(result)
-    return True
+    return _stage_draft(orch, "forward", to_addr, f"Fwd: {target.get('subject', '')}", note, email_id=target["id"])
 
 
 def handle_mail_search(orch, c: str) -> bool:
@@ -484,7 +582,7 @@ def handle_mail_summarize(orch, c: str) -> bool:
     if target_email:
         sender = target_email.get("from", "Unknown")
         subject = target_email.get("subject", "No subject")
-        body = target_email.get("body", target_email.get("preview", ""))[:2500]
+        body = _readable(target_email)[:3000]
         prompt = (
             f"You are Flexie, a helpful assistant. The user wants a summary of this email.\n"
             f"Email Details:\n"
@@ -492,8 +590,9 @@ def handle_mail_summarize(orch, c: str) -> bool:
             f"- Subject: {subject}\n"
             f"- Content:\n{body}\n\n"
             f"User's Question / Request: {c}\n\n"
-            "Provide a concise, conversational summary answering directly what the email is about "
-            "and specifically what action the user needs to take (if any). Speak in natural spoken English."
+            "Say what the email actually says: who wants what, amounts, dates and deadlines, and what the user "
+            "needs to do (if anything). Never describe the email ('it contains', 'it mentions'): state the content. "
+            "Ignore addresses, PIN codes, legal footers and marketing text. Natural spoken English, short."
         )
         try:
             summary = brain.ask(prompt)
@@ -531,10 +630,9 @@ def handle_mail_compose(orch, c: str) -> bool:
             f"Body preview: {composed['body'][:120]}… "
             f"Say 'send it' to send or 'save as draft' to save."
         )
-        # Cache for follow-up "send it" / "save as draft"
-        orch.ctx.update(
-            mail_pending={"to": to_addr, **composed}
-        )
+        if to_addr:
+            orch.mail_draft = {"kind": "send", "to": to_addr, "subject": composed.get("subject", ""),
+                               "body": composed.get("body", ""), "since": time.monotonic()}
         orch.send_to_ui("MAIL_COMPOSE_PREVIEW", {"to": to_addr, **composed})
     else:
         url = eng.get_webmail_compose_url(to=to_addr, subject=topic)
@@ -582,6 +680,8 @@ def handle_mail(orch, intent: str, c: str) -> bool:
             return handle_mail_summarize(orch, c)
         if intent == "mail_compose":
             return handle_mail_compose(orch, c)
+        if intent == "mail_send_pending":
+            return handle_mail_send_pending(orch, c)
         # Fallback
         return handle_mail_check(orch, c)
     except Exception as e:

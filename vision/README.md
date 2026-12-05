@@ -53,7 +53,7 @@ Click **GESTURES OFF** (or press `G`) and allow camera access, then:
 - **`lib/handTracker.ts`** — MediaPipe HandLandmarker running on the webcam
   feed. Pinch detection with hysteresis: one pinched hand spins the orb, two
   pinched hands zoom by spreading apart or together.
-- **`components/JarvisOrb.tsx`** — the HUD and glue between the scene, the
+- **`components/FlexieOrb.tsx`** — the HUD and glue between the scene, the
   tracker, and your inputs.
 
 ## License

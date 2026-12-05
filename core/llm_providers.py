@@ -172,7 +172,7 @@ class LLMProviderManager:
     # Default provider TEMPLATES — each manager gets its own copies (they carry mutable state).
     # Groq (fast+free) -> OpenAI -> DeepSeek -> Gemini -> Anthropic -> Mistral -> Ollama fallback handled in Brain
     DEFAULT_PROVIDERS = [
-        LLMProvider(name="groq", api_key_env="GROQ_API_KEY", model="openai/gpt-oss-20b", priority=1, timeout=8.0, max_tokens=2048, supports_vision=False, supports_streaming=True),
+        LLMProvider(name="groq", api_key_env="GROQ_API_KEY", model="qwen/qwen3.8-27b", priority=1, timeout=8.0, max_tokens=2048, supports_vision=False, supports_streaming=True),
         LLMProvider(name="openai", api_key_env="OPENAI_API_KEY", model="gpt-4o-mini", priority=2, timeout=8.0, max_tokens=2048, supports_vision=True, supports_streaming=True),
         LLMProvider(name="deepseek", api_key_env="DEEPSEEK_API_KEY", model="deepseek-chat", priority=3, timeout=8.0, max_tokens=2048, supports_vision=False, supports_streaming=True),
         LLMProvider(name="gemini", api_key_env="GEMINI_API_KEY", model="gemini-flash-latest", priority=4, timeout=15.0, max_tokens=2048, supports_vision=True, supports_streaming=True),

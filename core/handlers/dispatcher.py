@@ -184,6 +184,23 @@ def handle_conversational(orch, c):
             )
     except Exception as _e:
         logging.debug("[core/handlers/dispatcher.py:162] Swallowed exception: %s: %s", type(_e).__name__, _e)
+    # Cross-turn session context for pronoun/follow-up resolution ("that mail", "mail id", "it")
+    try:
+        ctx_parts = []
+        last_resp = getattr(getattr(orch, "ctx", None), "last_response", None)
+        if last_resp:
+            ctx_parts.append(f"Last response: {str(last_resp)[:500]}")
+        last_inbox = getattr(getattr(orch, "email", None), "_last_inbox", None)
+        if last_inbox:
+            brief_mails = "; ".join(
+                f"[{i}] From: {m.get('from', '?')} | Subject: {m.get('subject', '?')}"
+                for i, m in enumerate(last_inbox[:3], 1)
+            )
+            ctx_parts.append(f"Recently fetched emails: {brief_mails}")
+        if ctx_parts:
+            sys_p += "\n\n[Recent Session Context]:\n" + "\n".join(ctx_parts)
+    except Exception:
+        pass
     max_tokens = MODE_MAX_TOKENS.get(orch.current_mode)
     history = _conversation_history(orch, c)
     chunks = []
@@ -317,7 +334,7 @@ def dispatch_intent(orch, intent, c, silent):
             "mail_check", "mail_count", "mail_read", "mail_send",
             "mail_reply", "mail_forward", "mail_search", "mail_delete",
             "mail_archive", "mail_mark_read", "mail_draft", "mail_sent",
-            "mail_folders", "mail_summarize", "mail_compose",
+            "mail_folders", "mail_summarize", "mail_compose", "mail_send_pending",
         ):
             return handle_mail(orch, intent, c)
         if intent == "power":
@@ -326,13 +343,8 @@ def dispatch_intent(orch, intent, c, silent):
             intent == "youtube"
             and c in ("open youtube", "launch youtube", "go to youtube", "start youtube", "open yt")
         ):
-            import subprocess
-            import webbrowser
-            url = "https://www.youtube.com"
-            try:
-                subprocess.Popen(["start", "chrome", url], shell=True)
-            except Exception:
-                webbrowser.open(url)
+            from utils.helpers import open_url_in_chrome
+            open_url_in_chrome("https://www.youtube.com")
             orch.speak("Opening YouTube.")
             return True
         if "volume" in c or any(x in c for x in ["mute", "unmute"]) or (intent == "media" and any(x in c for x in ["louder", "quieter", "sound"])):
@@ -365,6 +377,12 @@ def dispatch_intent(orch, intent, c, silent):
             return handle_save_active(orch)
         if intent == "auto_save":
             return handle_auto_save(orch, c)
+        if intent == "coding_agent":
+            from core.handlers.coding_agent import handle_coding_agent
+            return handle_coding_agent(orch, c)
+        if intent == "chat_app":
+            from core.handlers.coding_agent import handle_chat_app
+            return handle_chat_app(orch, c)
         if intent in (
             "dev_build", "build_project", "job_status", "job_pause",
             "pause_build", "job_resume", "resume_build", "fix_build", "job_fix",
@@ -396,7 +414,7 @@ def dispatch_intent(orch, intent, c, silent):
             return handle_remind(orch, c)
         if intent == "list_reminders":
             return handle_list_reminders(orch)
-        if intent == "briefing":
+        if intent in ("briefing", "daily_briefing"):
             return handle_briefing(orch)
         if intent == "clipboard":
             return handle_clipboard(orch)
@@ -412,13 +430,41 @@ def dispatch_intent(orch, intent, c, silent):
             return handle_convert(orch, c)
         if intent == "status":
             return handle_status(orch, c)
-        if intent == "memory":
+        if intent in ("memory", "memory_search", "take_note"):
             return handle_memory(orch, c)
+        if intent == "voice_macro":
+            return handle_mode(orch, c, silent)
+        if intent == "meeting_mode":
+            is_stop = any(w in c for w in ("stop", "end", "exit", "off", "disable"))
+            orch.current_mode = getattr(Config, "DEFAULT_MODE", "professional") if is_stop else "meeting"
+            orch.send_to_ui("MODE", orch.current_mode)
+            if is_stop:
+                notes = getattr(orch, "meeting_notes", [])
+                if notes and getattr(orch, "brain", None):
+                    summary = orch.brain.ask("Summarize these meeting notes in 3 concise bullet points:\n" + "\n".join(notes[-30:]), use_rag=False)
+                    orch.meeting_notes.clear()
+                    orch.speak(f"Meeting mode ended. Summary: {summary}")
+                else:
+                    orch.speak("Meeting mode ended.")
+            else:
+                if hasattr(orch, "meeting_notes"):
+                    orch.meeting_notes.clear()
+                orch.speak("Meeting mode enabled. Taking notes silently.")
+            return True
+        if intent == "dictation_mode":
+            is_stop = any(w in c for w in ("stop", "end", "exit", "off", "disable"))
+            orch.dictation_active = not is_stop
+            orch.send_to_ui("STATE", "LISTENING" if is_stop else "DICTATION")
+            orch.speak("Dictation mode stopped." if is_stop else "Dictation mode enabled. Speak to type into the active window.")
+            return True
         if intent == "translate":
             return handle_translate(orch, c)
         if intent == "browser_tab":
             from core.handlers.tab import handle_browser_tab
             return handle_browser_tab(orch, c)
+        if intent == "mobile_mode":
+            from core.handlers.mobile import handle_mobile_mode
+            return handle_mobile_mode(orch, c)
         if intent == "close_web_ui":
             from core.handlers.system import handle_close_web_ui
             return handle_close_web_ui(orch, c)

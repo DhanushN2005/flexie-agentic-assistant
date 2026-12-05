@@ -67,12 +67,29 @@ def handle_summarize(orch, c):
                 response = orch.summarizer.summarize_file(filepath)
             else:
                 response = "No text files found to summarize."
-    elif "summarize url" in cmd or "summarize page" in cmd or "summarize article" in cmd:
+    elif "url" in cmd or "page" in cmd or "article" in cmd or re.search(r"https?://\S+", original, re.IGNORECASE):
         url_match = re.search(r"(https?://\S+)", original, re.IGNORECASE)
         if url_match:
             response = orch.summarizer.summarize_url(url_match.group(1).rstrip(".,;)!?'\""))
+        elif getattr(getattr(orch, "browser", None), "page", None):
+            response = orch.browser.get_summary(orch.brain)
         else:
             response = "Please provide a URL to summarize."
+    elif "screen" in cmd:
+        vision = getattr(orch, "vision", None)
+        if vision and hasattr(vision, "analyze_screen"):
+            response = vision.analyze_screen("Summarize what is currently on the user's screen concisely.")
+        elif getattr(getattr(orch, "browser", None), "page", None):
+            response = orch.browser.get_summary(orch.brain)
+        else:
+            response = "Screen vision is unavailable right now."
+    elif getattr(orch.ctx, "last_response", None):
+        response = orch.brain.ask(
+            f"Summarize this concisely in plain language:\n\n{orch.ctx.last_response[:3000]}",
+            use_rag=False,
+        )
+    elif getattr(getattr(orch, "browser", None), "page", None):
+        response = orch.browser.get_summary(orch.brain)
     else:
         response = "Say 'summarize file <path>' or 'summarize url <url>'."
 

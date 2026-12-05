@@ -25,10 +25,19 @@ def handle_memory_system(orch, c):
             else:
                 response = f"I couldn't find any memory matching '{target}'."
 
-    # 2. Explicit Remember commands
-    elif any(w in cmd for w in ["remember that", "remember this", "keep in mind", "don't forget", "remember"]):
+    # 2. Explicit Remember / Take Note commands
+    elif any(w in cmd for w in [
+        "remember that", "remember this", "keep in mind", "don't forget", "remember",
+        "take a note", "make a note", "write this down", "note this", "jot down",
+        "note to self", "save note", "create note", "add note", "save this idea",
+    ]):
         raw_cmd = re.sub(r"^(flexi|flexie|hey flexie|ok flexie)\b", "", c, flags=re.IGNORECASE).strip()
-        fact = re.sub(r"^(remember that|remember this|keep in mind|don't forget|remember)\s*", "", raw_cmd, flags=re.IGNORECASE).strip()
+        fact = re.sub(
+            r"^(?:remember that|remember this|keep in mind|don't forget|remember|"
+            r"take a note(?:\s+that|\s+to)?|make a note(?:\s+that|\s+to)?|write this down|"
+            r"note this|jot down|note to self|save note|create note|add note|save this idea)\s*[:,-]?\s*",
+            "", raw_cmd, flags=re.IGNORECASE,
+        ).strip()
         if fact:
             # Determine category: preferences vs facts
             is_pref = any(p in fact.lower() for p in ["i like", "i prefer", "my favorite", "my preferred", "i love"])
@@ -65,7 +74,10 @@ def handle_memory_system(orch, c):
             response = "Memory wiki is not currently available."
 
     # 4. Recall / what do you remember / list memory
-    elif any(w in cmd for w in ["what do you remember", "what have you learned", "what do you know", "list memory", "recall"]):
+    elif any(w in cmd for w in [
+        "what do you remember", "what have you learned", "what do you know",
+        "list memory", "recall", "what did we discuss", "what did i save", "what did i write",
+    ]):
         facts = []
         if mm:
             from core.memory_manager import MemoryCategory
@@ -98,8 +110,8 @@ def handle_memory_system(orch, c):
         else:
             response = "No recent conversation history available."
 
-    elif "search memory" in cmd or "search for" in cmd:
-        query = re.search(r"(?:search memory|search for)\s+(.+)", cmd)
+    elif any(w in cmd for w in ["search memory", "search for", "search notes", "find my notes", "recall note"]):
+        query = re.search(r"(?:search memory|search for|search notes|find my notes|recall note)\s+(.+)", cmd)
         if query:
             q_text = query.group(1).strip()
             results = []

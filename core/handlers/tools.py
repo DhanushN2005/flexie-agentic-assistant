@@ -74,10 +74,10 @@ def handle_calc(orch, c):
 def handle_status(orch, c):
     low = (c or "").lower()
     try:
-        if re.search(r"wi-?fi|internet|network|online|connected", low):
+        if re.search(r"wi-?fi|internet|network|\bonline\b|\bconnected\b", low):
             orch.speak(SystemCtrl.wifi_status())                      # the question was about the connection, not the CPU
             return True
-        if "battery" in low and not re.search(r"cpu|ram|memory|system", low):
+        if "battery" in low and not re.search(r"\bcpu\b|\bram\b|\bmemory\b|system", low):
             batt = SystemCtrl.battery_status()
             try:
                 import psutil

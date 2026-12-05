@@ -62,3 +62,19 @@ class CapabilityPolicy:
     @staticmethod
     def risk(capabilities: list[str] | set[str]) -> str:
         return "high" if set(capabilities) & DANGEROUS_CAPABILITIES else "low"
+
+
+TRUST_TIER_CAPABILITIES: dict[str, frozenset[str]] = {
+    "untrusted": frozenset({"network:fetch", "memory:read"}),
+    "sandboxed": frozenset({"network:fetch", "filesystem:read", "memory:read", "memory:write", "engine:inference"}),
+    "trusted": KNOWN_CAPABILITIES - frozenset({"network:listen"}),
+}
+
+
+def policy_for_trust_tier(tier: str, declared: set[str] | list[str] | None = None) -> CapabilityPolicy:
+    """Return a CapabilityPolicy bounded by the given trust tier and optional declared skill capabilities."""
+    tier_key = (tier or "untrusted").strip().lower()
+    allowed = set(TRUST_TIER_CAPABILITIES.get(tier_key, TRUST_TIER_CAPABILITIES["untrusted"]))
+    if declared is not None:
+        allowed &= set(declared)
+    return CapabilityPolicy(allowed=allowed, require_declared=True)

@@ -305,7 +305,7 @@ flowchart TD
     K --> H{"cache hit and fresh (45 s)<br/>and not time-sensitive?"}
     H -->|yes| RET["return cached answer"]
     H -->|no| C["_ask_impl"]
-    C --> RAG["optional RAG: vector episodes + memory search<br/>(conversation excluded) -> ContextCompiler"]
+    C --> RAG["optional RAG: memory search (in RAM, always) +<br/>vector episodes (concurrent, deadline FLEXIE_RAG_VECTOR_BUDGET)<br/>(conversation excluded) -> ContextCompiler (dedupes lines)"]
     RAG --> LF{"local-first and no image?"}
     LF -->|yes| OL["local engine (Ollama), bounded timeout"]
     OL -->|accepted| DONE
@@ -333,10 +333,46 @@ flowchart LR
     S --> ME["MemoryEngine"]
     S --> SA["SelfAwareness facts"]
     S -->|"not a secret"| VS["VectorStore episodes"]
-    Q["Brain.ask / 'what do you remember'"] --> SR["MemoryManager.search<br/>overlap x importance x confidence x recency"]
-    SR --> CC["ContextCompiler: fenced as data"]
+    Q["Brain.ask / 'what do you remember'"] --> SR["MemoryManager.search<br/>overlap x importance x confidence x recency<br/>(always runs, independent of the vector store)"]
+    Q --> VR["VectorStore.search_episodes<br/>concurrent worker pool, bounded by<br/>FLEXIE_RAG_VECTOR_BUDGET (1.0 s)"]
+    VR -->|"in time: text only"| CC
+    VR -.->|"timeout or error: skipped for this turn"| CC
+    SR --> CC["ContextCompiler: dedupe lines, fenced as data"]
     FG["'forget X'"] --> FA["MemoryFacade.forget: every store<br/>(chat, turns, activity, session log, saved replies,<br/>profile, wiki copies, vector scan)"]
     MT["maintenance thread, hourly"] --> PR["prune: expired entries, old rows, old vectors"]
+```
+
+### 2.8a Delegating to an external coding agent
+
+```mermaid
+flowchart TD
+    SAY["'ask claude code to ...' / 'build me ...'"] --> R{"router"}
+    R -->|"names an agent: coding_agent"| EX["handle_coding_agent"]
+    R -->|"dev_build"| JH["handle_job_intent"] --> GATE{"maybe_route_build<br/>classify_complexity (no LLM)"}
+    GATE -->|"small code, or no agent installed, or gate off"| OWN["Flexie's own LLM build job"]
+    GATE -->|"vague"| Q1["ask what to build"]
+    GATE -->|"medium / high + agent installed"| Q2["ask: Antigravity / Claude Code / yourself"]
+    Q1 --> REPLY
+    Q2 --> REPLY["FlexieController -> handle_pending_reply<br/>(2 min TTL; unrelated commands pass through)"]
+    REPLY -->|"yourself"| OWN
+    REPLY -->|"an agent"| BEGIN
+    EX --> BEGIN["begin(): installed? vague? busy?"]
+    BEGIN -->|"agy missing, IDE present"| ASSIST["open project in IDE + prompt on clipboard"]
+    BEGIN --> MGR["CodingAgentManager.start<br/>new folder, argv list, scrubbed env,<br/>OpenCode: write opencode.json policy"]
+    MGR --> RUN["run_streaming: reads the event stream LIVE<br/>hard timeout, tree kill, cancel, stall timer"]
+    RUN -->|"every event"| MON["StreamState: activity, steps, session id<br/>-> dashboard CODING_AGENT events"]
+    RUN -->|"quiet for 120 s"| STALL["_on_event stalled: speak once"]
+    RUN -->|"process ended"| NEED{"detect_needs"}
+    NEED -->|"asked a question"| ASK["speak question, pending agent_input (10 min)"]
+    NEED -->|"blocked, approvable"| PERM["speak: allow it / skip"]
+    NEED -->|"blocked, rm / push / curl / wildcard"| NOTE["never offered; reported in the final note"]
+    NEED -->|"nothing"| FIN
+    ASK --> ANS["handle_pending_reply -> resume SAME session<br/>(--resume / -s) with the answer"]
+    PERM -->|"allow it: add ONE exact rule"| ANS
+    PERM -->|"skip"| FIN
+    ANS --> RUN
+    NOTE --> FIN
+    RUN --> FIN["_finish: speak cleaned summary + notes, open index.html + folder in IDE"]
 ```
 
 ### 2.8 Autonomous build job

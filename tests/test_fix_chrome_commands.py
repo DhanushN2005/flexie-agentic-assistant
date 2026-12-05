@@ -277,8 +277,11 @@ def test_ui_reject_and_approve_reach_the_controller_through_the_action_queue(mon
     port = sock.getsockname()[1]
     logs = types.SimpleNamespace(info=lambda *a, **k: None, error=lambda *a, **k: None,
                                  warning=lambda *a, **k: None, debug=lambda *a, **k: None)
-    orch.__dict__.update(_udp_in=sock, cmd_queue=queue.Queue(), logger=logs, stop_event=threading.Event(),
+    from core.interrupts import InterruptibleQueue
+    orch.__dict__.update(_udp_in=sock, cmd_queue=InterruptibleQueue(orch), logger=logs, stop_event=threading.Event(),
                          speak=lambda *a, **k: None, send_to_ui=lambda *a, **k: None, permission_system=None,
+                         is_processing=False, _barge_in=0, mail_draft=None, _speech_queue=queue.Queue(),
+                         voice=types.SimpleNamespace(stop=lambda: None, is_speaking=False),
                          controller=types.SimpleNamespace(pending_confirmation="delete file x", pending_request_id="apr_1"))
     threading.Thread(target=orch._network_loop, daemon=True).start()
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

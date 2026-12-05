@@ -179,6 +179,9 @@ NL_OVERRIDES = [
 
     # ── Mail / Email ────────────────────────────────────────────────────
     # Check / inbox  (highest priority — catch "check mail", "hek mail", "open inbox")
+    (r"\b(check|read|open|show|get|fetch|load|view|hek|chek)\s+(?:my\s+|the\s+)?(?:last|latest|recent|newest)\s+(?:mail|email|message)\b", "mail_read", 0.97),
+    (r"\b(check|read|open|show|get|fetch|load|view|hek|chek)\s+(?:the\s+)?(?:mail|email|message)\s+from\b", "mail_read", 0.97),
+    (r"\b(what\s+(?:mail|email|emails|messages?)\s+(?:i\s+)?(?:received|got|have))\b", "mail_check", 0.96),
     (r"\b(check|read|open|show|get|fetch|load|view|hek|chek)\s+(?:my\s+)?(?:mail|inbox|emails?|messages?)\b", "mail_check", 0.95),
     (r"\b(what(?:'?s|\s+is)\s+(?:in\s+)?(?:my\s+)?(?:inbox|mail|email))\b", "mail_check", 0.95),
     (r"\b(any\s+(?:new\s+)?(?:mail|email|messages?))\b", "mail_check", 0.9),
@@ -192,6 +195,8 @@ NL_OVERRIDES = [
     (r"\b(read\s+(?:the\s+)?(?:email|mail|message)\s+from)\b", "mail_read", 0.95),
     (r"\b(open|read|show)\s+(?:that|this|it)\s+(?:mail|email|message)\b", "mail_read", 0.96),
     (r"\b(what\s+(?:does|did)\s+(?:the\s+)?(?:email|mail)\s+(?:from|say))\b", "mail_read", 0.9),
+    # Answer to a staged draft with nothing staged: "send it", "confirm send the mail" (never a planner job)
+    (r"^\s*(?:please\s+|ok(?:ay)?\s+|yes\s+|confirm\s+)*send\s+(?:it|this|that|the\s+(?:mail|email|message)|mail|email)(?:\s+now)?\s*[.!]?\s*$", "mail_send_pending", 0.99),
     # Send
     (r"\b(send\s+(?:an?\s+)?(?:email|mail|message)\s+to)\b", "mail_send", 0.97),
     (r"\b(compose\s+(?:and\s+send|an?\s+)?(?:email|mail)\s+to)\b", "mail_send", 0.95),
@@ -295,8 +300,9 @@ NL_OVERRIDES = [
     # Only match code/project/repository searches, NOT general file searches
     (r"\b(search\s+(?:my\s+|the\s+|this\s+)?(?:code|codebase|project|repository|source|implementation)|find\s+(?:in|within|through)\s+(?:my\s+|the\s+|this\s+)?(?:code|project|codebase|source)|code\s+search|search\s+code|local\s+code\s+search|find\s+function|find\s+class)\b", "local_code_search", 0.9),
 
-    # Summarize
-    (r"\b(summariz|summary|brief|overview|tldr|tl;dr|condense|shorten|abbreviate)\b", "summarize", 0.85),
+    # Summarize (URL rule must run before generic search/code triggers; leave "summarize [this] page" for browser_extract)
+    (r"\b(?:summariz(?:e|ed|ing|ation)?|summary|tldr|tl;dr)\b.*https?://\S+", "summarize", 0.98),
+    (r"\b(summariz(?:e|ed|ing|ation)?|summary|brief|overview|tldr|tl;dr|condense|shorten|abbreviate)\b(?!\s+(?:this\s+|the\s+)?page\b)", "summarize", 0.85),
 
     # Awareness
     (r"\b(who\s+am\s+i|who\s+are\s+you|what\s+are\s+you|tell\s+me\s+about\s+yourself|your\s+name|describe\s+yourself|what\s+can\s+you\s+do|your\s+(?:stats|capabilities|abilities|features))\b", "awareness", 0.95),
@@ -348,8 +354,18 @@ NL_OVERRIDES = [
     # **NEW: Run/Execute CMD commands** - intercept before app_op "open" pattern
     (r"\b(run|execute)\s+(?:command|cmd|terminal)\b", "run_command", 0.97),
 
+    # Mobile control mode: start/stop the phone gateway, show a pairing code. Before the web UI / app_op "open" patterns.
+    (r"\b(?:mobile|phone)\s+(?:control\s+)?mode\b"
+     r"|\b(?:start|enable|activate|turn\s+on|launch|open|stop|disable|turn\s+off|close|exit|quit|end)\s+(?:the\s+|my\s+)?"
+     r"(?:mobile|phone)\s+(?:control|access|gateway|remote)\b"
+     r"|\b(?:connect|pair|link)\s+(?:to\s+)?(?:my\s+|the\s+|a\s+|new\s+)?(?:phone|mobile)\b"
+     r"|\b(?:mobile|phone)\s+(?:pairing|pair)\s+code\b|\bpairing\s+code\b"
+     r"|\bcontrol\s+(?:the\s+|my\s+)?(?:pc|computer|laptop)\s+(?:from|with|using|via)\s+(?:my\s+)?(?:phone|mobile)\b"
+     r"|\bmobile\s+(?:status|devices?)\b", "mobile_mode", 0.98),
+
     # **NEW: Web UI Activation** - MUST come before app_op "open" pattern
-    (r"\b(open|start|activate)\s+web\s+ui\b", "open_web_ui", 0.97),
+    (r"\b(open|start|activate|launch|show)\s+(?:the\s+|my\s+)?(?:web\s*(?:ui|dashboard|mode|interface)|ui\s+mode|"
+     r"(?:flexie\s+)?dashboard)\b(?!\s+(?:file|report|image|picture|png|html|pdf))", "open_web_ui", 0.97),
     # Closing the web dashboard stops its bridge (it is not an app window to look for)
     (r"\b(?:close|stop|exit|quit|shut\s*down|turn\s+off|kill)\s+(?:the\s+)?(?:web\s*ui|web\s+dashboard|dashboard|web\s+interface|web\s+bridge)\b", "close_web_ui", 0.98),
 
@@ -481,6 +497,25 @@ NL_OVERRIDES.insert(0, (_TAB_OVERRIDE, "browser_tab", 0.98))
 
 # Questions about Flexie itself are answered from live state (core/self_model.py), never by the LLM.
 NL_OVERRIDES.insert(0, (SELF_QUESTION_REGEX, "awareness", 0.97))
+# Delegating coding to an external agent / opening web chat apps. These go FIRST so that
+# "ask claude code to build a todo app" is not swallowed by the generic dev_build rules.
+_CODING_AGENT_NAME = r"(?:claude\s*code|antigravity(?:\s+(?:cli|agent))?|agy|open\s*code|gemini\s*cli|codex)"
+_CODING_VERB = r"(?:ask|tell|have|let|get|use|make|run|launch|start)"
+NL_OVERRIDES.insert(0, (r"\b(?:what(?:'s| is)\s+the\s+status\s+of|how(?:'s| is)|status\s+of|check\s+on)\s+(?:the\s+)?"
+                        rf"(?:coding\s+agent|{_CODING_AGENT_NAME})\b|\b(?:coding\s+agent|{_CODING_AGENT_NAME})\s+"
+                        r"(?:status|progress)\b", "coding_agent", 0.99))
+NL_OVERRIDES.insert(0, (rf"^\s*(?:please\s+)?(?:cancel|stop|abort|kill)\s+(?:the\s+)?(?:coding\s+agent|{_CODING_AGENT_NAME})\b",
+                        "coding_agent", 0.99))
+NL_OVERRIDES.insert(0, (rf"^\s*(?:please\s+)?(?:delegate|hand(?:\s+over)?|send|give|pass)\s+.+?\s+to\s+(?:the\s+)?"
+                        rf"(?:{_CODING_AGENT_NAME}|(?:coding|code)\s+agent)\b", "coding_agent", 0.99))
+NL_OVERRIDES.insert(0, (rf"^\s*(?:please\s+)?{_CODING_VERB}\s+(?:the\s+)?(?:{_CODING_AGENT_NAME}|(?:coding|code)\s+agent)\b"
+                        r"(?!\s*$)", "coding_agent", 0.99))
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:ask|tell|have|let|get)\s+(?:the\s+)?(?:claude|gemini)\s+to\s+"
+                        r"(?:build|create|make|write|code|fix|refactor|implement|add|debug|develop|generate|scaffold)\b",
+                        "coding_agent", 0.99))
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:open|launch|start|go\s+to|show)\s+(?:the\s+)?(?:chat\s?gpt|openai\s+chat|"
+                        r"claude(?:\s+(?:chat|web|website|ai|app))?|gemini(?:\s+(?:chat|web|website|app))?)\b"
+                        r"(?!\s*(?:code|cli))", "chat_app", 0.98))
 _NL_COMPILED = [(re.compile(p, re.IGNORECASE), i, c) for p, i, c in NL_OVERRIDES]
 _TYPO_KEYS = list(TYPO_MAP.keys())
 _TYPO_MAXLEN = max(map(len, _TYPO_KEYS))

@@ -61,6 +61,8 @@ def handle_mode(orch, c, silent):
                 return f"Back to {prev} mode."
             orch.push_undo("the mode change", _back)
         orch.current_mode = mode  # UPDATE INTERNAL MODE
+        if hasattr(Config, "set_mode"):
+            Config.set_mode(mode)
         orch.send_to_ui("MODE", mode)
         orch.speak(f"System optimized for {mode} mode, {MODE_MAP[mode]}")
     else:
@@ -71,6 +73,12 @@ def handle_mode(orch, c, silent):
 def handle_exit(orch):
     orch.yt.cleanup()
     orch.browser.cleanup()
+    try:
+        # os._exit below skips atexit: stop any running coding agent now, or it keeps working (and spending) unseen
+        from core.coding_agents import CodingAgentManager
+        CodingAgentManager.get_instance().shutdown()
+    except Exception as e:
+        logging.debug("[handle_exit] coding agent shutdown failed: %s: %s", type(e).__name__, e)
     orch.speak("Goodbye!")
     orch.send_to_ui("QUIT", "NOW")
     try:

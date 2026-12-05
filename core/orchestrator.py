@@ -25,6 +25,7 @@ from core.context_memory import ContextMemory
 from core.dag_planner import DAGPlanner
 from core.execution_graph import ExecutionGraph
 from core.handlers import dispatch_intent, handle_context_command
+from core.interrupts import InterruptibleQueue, classify_interrupt, is_action_thread
 from core.router import IntentRouter
 from core.safety import contains_restricted
 from core.task_classifier import TaskClassifier, TaskType
@@ -88,9 +89,23 @@ class FlexieOrchestrator:
         self.stop_event = threading.Event()
 
         # New: Command Queue for single-threaded execution (Fixes Playwright thread errors)
-        self.cmd_queue = queue.Queue()
+        self.mail_draft = None               # staged email awaiting send / cancel / edit
+        self.agent_pending = None            # a question the agent asked and is waiting on
+        self._agent_capture = None           # list while the agent runs a command, collects what Flexie said
+        self._barge_in = 0                   # bumps on every stop request; long speakers compare it to bail out
+        self.cmd_queue = InterruptibleQueue(self)
         self.is_processing = False
-        self.current_mode = "professional" # Default UI mode
+        self.current_mode = getattr(Config, "DEFAULT_MODE", "professional") # Default UI mode
+        self.dictation_active = False
+        self.meeting_notes: list[str] = []
+        # Proactive morning digest pre-warm (non-blocking)
+        def _prewarm():
+            try:
+                from core.handlers.dev import prewarm_briefing
+                prewarm_briefing(self)
+            except Exception:
+                pass
+        threading.Thread(target=_prewarm, daemon=True, name="briefing-prewarm").start()
         self.auto_save_enabled = False
         # Modular Safety Layers
         self.tts_guard = TTSGuard()
@@ -508,6 +523,8 @@ class FlexieOrchestrator:
     def speak(self, text: str, silent: bool = False, record_chat: bool = True):
         if not text:
             return
+        if self.stop_event.is_set() and is_action_thread(self):
+            return          # the user said stop: the command that is still unwinding must stay silent
 
         # Length Safety Guard: Prevent hallucination playback of large logs.
         # Truncates at a SENTENCE boundary so speech never cuts off mid-thought;
@@ -515,6 +532,9 @@ class FlexieOrchestrator:
         # The UI always receives the FULL text (SAY below), so the spoken
         # "I've posted the full text to your screen" claim stays TRUE.
         full_text = text
+        _cap = getattr(self, "_agent_capture", None)
+        if _cap is not None:
+            _cap.append(full_text)            # the agent reads what its command said (it was still spoken/shown)
         if len(text) > 300:
             self.logger.warning(f"[TTS GUARD] Long TTS message ({len(text)} chars) — trimming to sentence boundary.")
             cut = text[:300]
@@ -552,7 +572,10 @@ class FlexieOrchestrator:
         """Consume streaming LLM output and speak sentence-by-sentence without waiting for full response."""
         buf = ""
         full = ""
+        epoch = self._barge_in
         for chunk in stream_iter:
+            if self.stop_event.is_set() or epoch != self._barge_in:
+                break               # stopped mid-answer: stop pulling and speaking
             if not chunk:
                 continue
             buf += chunk
@@ -807,6 +830,21 @@ class FlexieOrchestrator:
         c = re.sub(r"^(flexi|flexie|hey flexie|ok flexie)\b", "", c).strip()
         c = re.sub(r"^[,\.\!\?\s]+", "", c).strip()
 
+        if getattr(self, "dictation_active", False) and not is_subcommand:
+            if any(p in c for p in ("stop dictation", "end dictation", "exit dictation", "dictation off")):
+                self.dictation_active = False
+                self.send_to_ui("STATE", "LISTENING")
+                self.speak("Dictation mode stopped.")
+                return
+            SystemCtrl.type_text(cmd.strip() + " ")
+            return
+
+        if getattr(self, "current_mode", "") == "meeting" and not is_subcommand:
+            if hasattr(self, "meeting_notes") and len(cmd.strip()) > 3:
+                self.meeting_notes.append(cmd.strip())
+                if len(self.meeting_notes) > 100:
+                    self.meeting_notes.pop(0)
+
         # Drop obvious garbage: single very-short tokens that aren't real commands
         # Prevents "ng", "do", "uh" etc. from triggering 15-75s brain.ask() cascades
         _SHORT_REAL = {"hi", "hey", "yes", "no", "ok", "bye", "run", "go"}
@@ -855,6 +893,12 @@ class FlexieOrchestrator:
                     intent = "youtube"
                     confidence = 0.95
 
+        # 1c. AGENT LAYER: the model understands the request and calls tools. Tried only when the keyword router is
+        # unsure or the sentence holds several actions; any failure before it acted falls straight through to the
+        # unchanged keyword path below. FLEXIE_AGENT=off disables it.
+        if self._agent_handles(cmd, c, intent, confidence, is_subcommand, depth, source):
+            return "executed"
+
         # 2. TIER 2: DYNAMIC ROUTING (Agentic Brain)
         # Invoke AI reasoning for low confidence OR complex multi-step prompts
         # Skip length check if it is already a generated subcommand, or if confidence is extremely high (Tier 1 match)
@@ -865,7 +909,7 @@ class FlexieOrchestrator:
         if hasattr(self, 'hybrid_router') and self.hybrid_router and not is_subcommand and depth < MAX_PLANNING_DEPTH and not authoritative:
             try:
                 hr_mode = self.hybrid_router.classify(c, routed=(intent, confidence))  # single call — reused below
-                if hr_mode == "complex" and getattr(self, 'goal_planner', None):
+                if hr_mode == "complex" and len(c.split()) > 6 and getattr(self, 'goal_planner', None):
                     graph = self.goal_planner.decompose(c)
                     if graph and graph.steps and len(graph.steps) > 1:
                         plan_graph = graph
@@ -1171,7 +1215,11 @@ class FlexieOrchestrator:
                     continue
 
                 # INTERRUPTION CHECK: If processing, look for emergency stop words
-                if self.is_processing and any(x in text for x in ["stop", "cancel", "halt", "wait"]):
+                _intr = classify_interrupt(text)
+                if _intr is not None and (_intr.explicit or self._is_busy()):
+                    self.interrupt(text, explicit=_intr.explicit)
+                    continue
+                if self.is_processing and any(x in text.split() for x in ["cancel", "halt", "wait"]):
                     self.stop_event.set()
                     self.speak("Task execution terminated.")
                     continue
@@ -1224,7 +1272,7 @@ class FlexieOrchestrator:
             # to preserve architecture while eliminating Playwright thread-safety conflicts.
             time.sleep(10)
 
-    def _process_queue_item(self, item):
+    def _process_queue_item(self, item, gen=None):
         """Run one cmd_queue item. Always balances task_done() and always releases a waiter.
 
         An empty command or a malformed tuple used to skip task_done()/done_event.set(), so a
@@ -1261,7 +1309,10 @@ class FlexieOrchestrator:
                 if result_holder is not None:
                     result_holder.append(ActionResult.fail(message=str(e), intent=cmd))
             finally:
-                self.is_processing = False
+                # A worker the watchdog already replaced (gen is stale) must not clear the flag
+                # that now belongs to the new worker's command.
+                if gen is None or gen == getattr(self, "_worker_gen", 0):
+                    self.is_processing = False
         finally:
             try:
                 self.cmd_queue.task_done()
@@ -1271,7 +1322,7 @@ class FlexieOrchestrator:
             if done_event is not None:
                 done_event.set()
 
-    def _action_worker(self):
+    def _action_worker(self, gen=None):
         """Dedicated thread to process commands one by one.
 
         FIX 3, FIX 8: Supports two item formats on cmd_queue:
@@ -1280,11 +1331,16 @@ class FlexieOrchestrator:
             _blocking_execute. On completion the Event is set and the
             ActionResult is appended to the list — no busy-waiting.
         """
-        import pythoncom
-        pythoncom.CoInitialize()
+        gen = getattr(self, "_worker_gen", 0) if gen is None else gen
+        try:
+            import pythoncom
+            pythoncom.CoInitialize()
+        except Exception as e:  # missing pywin32 must not silently kill the only worker
+            self.logger.warning(f"[WORKER] COM init unavailable ({e}); continuing without it")
         self._action_thread_id = threading.get_ident()
 
-        while True:
+        # A watchdog-replaced worker (stale gen) retires as soon as its stuck command returns.
+        while gen == getattr(self, "_worker_gen", 0):
             try:
                 try:
                     item = self.cmd_queue.get(timeout=1)
@@ -1292,10 +1348,23 @@ class FlexieOrchestrator:
                     logging.debug("[core/orchestrator.py:840] Swallowed exception: %s: %s", type(_e).__name__, _e)
                     continue
 
-                self._process_queue_item(item)
+                self._process_queue_item(item, gen)
             except Exception as e:
                 self.logger.critical(f"Action Worker Loop Crash: {e}")
                 time.sleep(0.5)
+
+    def _replace_action_worker(self):
+        """Retire the (stuck) action worker and start a fresh one.
+
+        A Python thread cannot be killed, so the old worker keeps running its hung command;
+        bumping the generation makes it exit when that command returns, while the new worker
+        immediately serves the commands queued behind it.
+        """
+        self._worker_gen = getattr(self, "_worker_gen", 0) + 1
+        gen = self._worker_gen
+        threading.Thread(target=self._action_worker, args=(gen,), daemon=True,
+                         name=f"action-worker-{gen}").start()
+        self.logger.warning(f"[WATCHDOG] Started replacement action worker (generation {gen})")
 
     def _watchdog_loop(self):
         """Monitors command execution to prevent deadlocks or hangs."""
@@ -1313,6 +1382,7 @@ class FlexieOrchestrator:
                         # Safely unblock orchestrator queue
                         self.is_processing = False
                         self.stop_event.set()
+                        self._replace_action_worker()   # the stuck thread cannot be killed; serve the queue anew
 
                         # Safely recover browser references if browser hung
                         if hasattr(self, 'browser') and self.browser:
@@ -1382,6 +1452,84 @@ class FlexieOrchestrator:
             "⚠ Ignored a UI command: authentication token mismatch. Restart Flexie "
             "so the UI/bridge and the orchestrator share this run's token.",
         )
+
+    def _agent_handles(self, cmd, c, intent, confidence, is_subcommand, depth, source) -> bool:
+        try:
+            from core.agent import maybe_handle
+            return bool(maybe_handle(self, cmd, c, intent, confidence, is_subcommand, depth, source))
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("[AGENT] layer failed (%s: %s); using the keyword path", type(e).__name__, e)
+            return False
+
+    # ── stop / barge-in ────────────────────────────────────────────────────────────────────────────────────
+    def _is_busy(self) -> bool:
+        """True while Flexie is working, talking, or holding something for the user to answer."""
+        voice = getattr(self, "voice", None)
+        return bool(
+            self.is_processing
+            or not self._speech_queue.empty()
+            or getattr(voice, "is_speaking", False)
+            or self._controller_pending()
+            or bool(getattr(self, "mail_draft", None)))
+
+    def _flush_speech(self):
+        """Throw away speech that is queued or playing, at both layers (orchestrator and voice)."""
+        while True:
+            try:
+                self._speech_queue.get_nowait()
+                self._speech_queue.task_done()
+            except (queue.Empty, ValueError):
+                break
+        try:
+            self.voice.stop()
+        except Exception as e:  # noqa: BLE001
+            self.logger.debug("[interrupt] voice.stop failed: %s", e)
+
+    def _on_incoming(self, item) -> bool:
+        """Hook called for every command put on cmd_queue. True = it was a stop request and is already handled."""
+        if not isinstance(item, str):
+            return False
+        intr = classify_interrupt(item)
+        if intr is None:
+            return False
+        if not intr.explicit and not self._is_busy():
+            return False            # a bare "stop" with nothing going on keeps its normal routing
+        self.interrupt(item, explicit=intr.explicit)
+        return True
+
+    def interrupt(self, reason: str = "", explicit: bool = True):
+        """Stop NOW: cancel the running command, drop queued commands, silence speech, forget a half-built mail."""
+        self.logger.info("[INTERRUPT] %s", reason)
+        self._barge_in += 1
+        was_busy = self.is_processing
+        self.stop_event.set()
+        for it in self.cmd_queue.drain():                 # release anyone blocked on a dropped command
+            if isinstance(it, tuple) and len(it) == 3:
+                _cmd, done, holder = it
+                try:
+                    if holder is not None:
+                        holder.append(ActionResult.fail(message="interrupted", intent=str(_cmd)))
+                finally:
+                    if done is not None:
+                        done.set()
+        self._flush_speech()
+        self.mail_draft = None                            # a half-built email is abandoned too
+        self.agent_pending = None                         # and any question the agent was waiting on
+        if self._controller_pending():
+            super(InterruptibleQueue, self.cmd_queue).put("cancel")   # resolved on the action worker
+        elif getattr(self, "permission_system", None):
+            try:
+                self.permission_system.reject_request()
+            except Exception as e:  # noqa: BLE001
+                self.logger.debug("[interrupt] reject failed: %s", e)
+        if not was_busy:
+            self.stop_event.clear()          # nothing was running, so nothing needs to see the flag
+        self.send_to_ui("STATE", "IDLE")
+        self.send_to_ui("SAY", "Stopped.")
+        try:
+            self._speech_queue.put("Okay, stopped.")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _controller_pending(self) -> bool:
         """True when the safety controller (set by main.py) is holding a command for confirmation."""
@@ -1505,14 +1653,7 @@ class FlexieOrchestrator:
                         except Exception as _e:
                             logging.debug("[orchestrator:mail_count] %s", _e)
                     elif msg in ("STOP", "CANCEL", "stop", "cancel"):
-                        self.stop_event.set()
-                        if self._controller_pending():
-                            # resolved on the action worker (thread-affine tools must not run on this thread)
-                            self.cmd_queue.put("cancel")
-                        else:
-                            if getattr(self, 'permission_system', None):
-                                self.permission_system.reject_request()
-                            self.speak("Task cancelled from UI.")
+                        self.interrupt("stop (ui)", explicit=True)
                     elif msg in ("CONFIRM", "confirm", "APPROVE", "approve") or msg.startswith(("CONFIRM:", "APPROVE:")):
                         req_id = msg.split(":", 1)[1].strip() if ":" in msg else None
                         handled = False

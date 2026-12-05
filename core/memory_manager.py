@@ -478,7 +478,7 @@ class MemoryManager:
                 and len(key) >= 20 and len(clean_val.strip()) > len(key)
                 and clean_val.lower().strip().startswith(key)):
             # Key is a truncated prefix of the text: different texts sharing a prefix must not collide.
-            key = f"{key}#{hashlib.sha1(clean_val.encode('utf-8', 'replace')).hexdigest()[:8]}"
+            key = f"{key}#{hashlib.sha1(clean_val.encode('utf-8', 'replace'), usedforsecurity=False).hexdigest()[:8]}"
         if expiration is None:
             ttl = self._DEFAULT_TTL.get(category)
             if ttl:

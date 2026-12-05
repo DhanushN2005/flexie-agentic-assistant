@@ -109,10 +109,10 @@ function openSidePanel(tabId, contextData) {
 // ── CALL_API hardening ───────────────────────────────────────────────
 const ALLOWED_ENDPOINTS = [
   /^\/health$/, /^\/page-assist$/, /^\/command$/,
-  /^\/api\/(flexie|jarvis)\/(status|usage|jobs|commands|events|page-assistant|approve|reject)$/,
+  /^\/api\/flexie\/(status|usage|jobs|commands|events|page-assistant|approve|reject)$/,
   /^\/api\/flexie\/mail\/[a-z-]+$/,
 ];
-const PRIVILEGED_ENDPOINTS = [/^\/command$/, /^\/api\/(flexie|jarvis)\/(commands|approve|reject)$/, /^\/api\/flexie\/mail\/(send|reply|delete|archive|move|draft)$/];
+const PRIVILEGED_ENDPOINTS = [/^\/command$/, /^\/api\/flexie\/(commands|approve|reject)$/, /^\/api\/flexie\/mail\/(send|reply|delete|archive|move|draft)$/];
 
 function validateEndpoint(endpoint) {
   if (typeof endpoint !== "string" || endpoint.length > 200) return null;

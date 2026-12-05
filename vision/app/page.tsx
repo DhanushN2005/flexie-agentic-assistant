@@ -1,5 +1,5 @@
-import JarvisOrb from "@/components/JarvisOrb";
+import FlexieOrb from "@/components/FlexieOrb";
 
 export default function Home() {
-  return <JarvisOrb />;
+  return <FlexieOrb />;
 }

@@ -5,6 +5,14 @@ from utils.config import Config
 
 def handle_browser_navigate(orch, c):
     url = re.sub(r"\b(open website|go to|navigate to|open url|visit|open it again)\b", "", c).strip()
+    is_url = bool(url) and " " not in url and (
+        url.startswith(("http://", "https://", "file://", "localhost")) or "." in url
+    )
+    if not is_url:
+        orch.speak(f"'{url}' doesn't look like a web address. Searching for it instead.")
+        res = orch.browser.search_in_browser(url) if url else "No URL provided."
+        orch.speak(res)
+        return True
     orch.speak(f"Navigating to {url}...")
     res = orch.browser.navigate(url)
     orch.ctx.update(url=url)

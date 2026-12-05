@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090c18">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Flexie</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- Pairing -->
+<main id="view-pair" class="view" hidden>
+  <div class="pair-card">
+    <div class="orb big" aria-hidden="true"></div>
+    <h1>Connect to Flexie</h1>
+    <p class="muted">On your PC run <code>python -m interface.mobile_gateway pair</code> and enter the code it shows.</p>
+    <form id="pair-form" autocomplete="off">
+      <label for="pair-code">Pairing code</label>
+      <input id="pair-code" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false"
+             maxlength="12" placeholder="XXXX-XXXX" required>
+      <label for="pair-name">This phone's name</label>
+      <input id="pair-name" maxlength="60" placeholder="My phone" required>
+      <button type="submit" id="pair-btn" class="primary">Pair</button>
+      <p id="pair-error" class="error" role="alert" hidden></p>
+    </form>
+  </div>
+</main>
+
+<!-- App -->
+<div id="view-app" class="app" hidden>
+  <header>
+    <div class="orb" id="orb" aria-hidden="true"></div>
+    <div class="title">
+      <strong>Flexie</strong>
+      <span id="status-line" class="muted">connecting…</span>
+    </div>
+    <span id="role-badge" class="badge" hidden>view only</span>
+    <span id="dot" class="dot" title="PC status"></span>
+  </header>
+
+  <div id="banner" class="banner" role="status" hidden></div>
+
+  <section id="approval" class="approval" hidden>
+    <div>
+      <strong>Approval needed</strong>
+      <p id="approval-text"></p>
+    </div>
+    <div class="row">
+      <button id="btn-reject" class="danger">Reject</button>
+      <button id="btn-approve" class="primary">Approve</button>
+    </div>
+  </section>
+
+  <main id="tab-chat" class="tab">
+    <div id="log" class="log" aria-live="polite"></div>
+    <div class="chips" id="chips">
+      <button data-cmd="confirm">Confirm</button>
+      <button data-cmd="cancel">Cancel</button>
+      <button data-cmd="what's the status">Status</button>
+    </div>
+    <form id="composer" class="composer" autocomplete="off">
+      <button type="button" id="mic" class="icon-btn" aria-label="Speak" hidden>🎤</button>
+      <input id="input" maxlength="2000" placeholder="Ask Flexie…" enterkeyhint="send" aria-label="Command">
+      <button type="submit" id="send" class="primary" aria-label="Send">➤</button>
+    </form>
+  </main>
+
+  <main id="tab-jobs" class="tab" hidden>
+    <div class="panel-head"><h2>Jobs</h2><button id="jobs-refresh" class="ghost">Refresh</button></div>
+    <ul id="jobs" class="list"></ul>
+  </main>
+
+  <main id="tab-settings" class="tab" hidden>
+    <h2>This device</h2>
+    <ul class="list">
+      <li><span>Name</span><span id="set-name"></span></li>
+      <li><span>Access</span><span id="set-role"></span></li>
+      <li><span>Pairing expires</span><span id="set-expires"></span></li>
+    </ul>
+    <label class="switch"><input type="checkbox" id="set-tts"> Read replies aloud</label>
+    <button id="logout" class="danger wide">Unpair this phone</button>
+    <p class="muted small">Unpairing revokes this phone's access on the PC. You can also revoke any device from the PC with
+      <code>python -m interface.mobile_gateway revoke-all</code>.</p>
+  </main>
+
+  <nav class="tabs">
+    <button data-tab="chat" class="active">Chat</button>
+    <button data-tab="jobs">Jobs</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

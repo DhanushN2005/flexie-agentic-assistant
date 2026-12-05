@@ -319,11 +319,16 @@ class BrowserEngine:
             logging.debug("[browser:close] kill: %s", _e)
 
     def navigate(self, url: str) -> str:
+        url = (url or "").strip()
+        if not url:
+            return "Invalid URL: empty."
+        if not url.startswith(("http://", "https://", "file://", "about:")):
+            if " " in url or ("." not in url and not url.startswith("localhost")):
+                return f"Invalid URL: '{url}'."
+            url = f"https://{url}"
         if not self._ensure_session():
             return "Failed to open browser."
         self._limit_tabs() # Limit tabs before navigating
-        if not url.startswith("http"):
-            url = f"https://{url}"
 
         # Priority 1 & 6: Navigate with verification and self-healing session recovery
         max_attempts = 2

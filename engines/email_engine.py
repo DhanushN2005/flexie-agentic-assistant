@@ -66,9 +66,28 @@ def _extract_body(msg) -> str:
         try:
             charset = msg.get_content_charset() or "utf-8"
             body = msg.get_payload(decode=True).decode(charset, errors="ignore")
+            if msg.get_content_type() == "text/html":      # a single-part HTML mail is markup, not text
+                from engines.mail_clean import html_to_text
+                body = html_to_text(body)
         except Exception as _e:
             logging.debug("[engines/email_engine.py:48] Swallowed exception: %s: %s", type(_e).__name__, _e)
+    if not body.strip():
+        body = _extract_html_body(msg)          # HTML-only mail (most newsletters and bank alerts) used to read as empty
     return body.strip()
+
+
+def _extract_html_body(msg) -> str:
+    """Text of the first text/html part, for mail that has no text/plain part."""
+    try:
+        from engines.mail_clean import html_to_text
+        for part in (msg.walk() if msg.is_multipart() else [msg]):
+            if part.get_content_type() == "text/html" and "attachment" not in part.get("Content-Disposition", ""):
+                payload = part.get_payload(decode=True)
+                if payload:
+                    return html_to_text(payload.decode(part.get_content_charset() or "utf-8", errors="ignore"))
+    except Exception as _e:  # noqa: BLE001
+        logging.debug("[engines/email_engine.py:html] %s: %s", type(_e).__name__, _e)
+    return ""
 
 
 _IMAP_HOST = "imap.gmail.com"
@@ -80,7 +99,7 @@ _IDLE_PROBE_SECS = 30.0
 
 def _new_connection():
     """Open and authenticate a fresh IMAP connection (patched in tests)."""
-    m = imaplib.IMAP4_SSL(_IMAP_HOST, timeout=30)
+    m = imaplib.IMAP4_SSL(_IMAP_HOST, timeout=15)
     m.login(Config.EMAIL_ADDRESS, Config.EMAIL_PASSWORD)
     return m
 
@@ -158,6 +177,18 @@ def _imap_session(folder: str = "INBOX", readonly: bool = True):
             if typ != "OK":
                 raise RuntimeError(f"Could not open folder {folder}")
             yield m
+        except (TimeoutError, OSError, imaplib.IMAP4.abort) as err:
+            log.warning("IMAP session error (%s); resetting connection and retrying once.", err)
+            _imap_reset()
+            m = _imap_connect()
+            try:
+                typ, _data = m.select(_quote_mailbox(folder), readonly)
+                if typ != "OK":
+                    raise RuntimeError(f"Could not open folder {folder}")
+                yield m
+            except Exception:
+                _imap_reset()
+                raise
         except Exception:
             _imap_reset()
             raise
@@ -199,14 +230,20 @@ def _fetch_messages(m, uids: list[int], with_body: bool = True) -> list[dict]:
         flags = mf.group(1) if mf else ""
         msg = email.message_from_bytes(item[1])
         body = _extract_body(msg) if with_body else ""
+        try:
+            from engines.mail_clean import clean_email_text
+            clean = clean_email_text(body) if body else ""
+        except Exception:  # noqa: BLE001
+            clean = ""
         out[uid] = {
             "id": str(uid),
             "from": _decode_header(msg.get("From", "")),
             "to": _decode_header(msg.get("To", "")),
             "subject": _decode_header(msg.get("Subject", "(no subject)")),
             "date": msg.get("Date", ""),
-            "preview": body[:300],
+            "preview": (clean or body)[:300],
             "body": body,
+            "clean": clean,
             "read": "\\Seen" in flags,
         }
     return [out[u] for u in sorted(out)]
@@ -286,7 +323,7 @@ class EmailEngine:
                 uids = _uid_search(m, "OR", "OR", "SUBJECT", qq, "FROM", qq, "BODY", qq)[-count:]
                 results = _fetch_messages(m, uids)
             for r in results:
-                r["preview"] = r["body"][:200]
+                r["preview"] = (r.get("clean") or r["body"])[:200]
             return results
         except Exception as e:
             log.error("search_emails: %s", e)
@@ -303,6 +340,78 @@ class EmailEngine:
             except Exception:
                 continue
         return [{"error": "Could not find Sent folder."}]
+
+    _SENT_FOLDERS = ("[Gmail]/Sent Mail", "Sent", "Sent Messages", "Sent Items")
+    _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    @classmethod
+    def _imap_date(cls, days: int) -> str:
+        import datetime as _dt
+        d = _dt.date.today() - _dt.timedelta(days=max(0, int(days)))
+        return f"{d.day:02d}-{cls._MONTHS[d.month - 1]}-{d.year}"       # IMAP wants English month names, whatever the locale
+
+    def search_mail(self, query: str = "", sender: str = "", to: str = "", folder: str = "inbox",
+                    days: int | None = None, count: int = 5) -> list[dict]:
+        """Search the inbox, the sent folder, or both by words, sender, recipient and age. Newest last.
+
+        ``folder`` is "inbox", "sent" or "all". Each result carries ``folder`` and a cleaned ``clean`` body.
+        """
+        if not self._is_configured():
+            return [{"error": "Email credentials not configured."}]
+        folder = (folder or "inbox").lower()
+        targets: list[str] = []
+        if folder in ("inbox", "all"):
+            targets.append("INBOX")
+        if folder in ("sent", "all"):
+            targets.extend(self._SENT_FOLDERS[:1] if folder == "all" else self._SENT_FOLDERS)
+        results: list[dict] = []
+        last_error = ""
+        sent_found = False
+        for name in targets:
+            if name != "INBOX" and sent_found:
+                break
+            try:
+                with _imap_session(name) as m:
+                    crit: list = []
+                    if sender:
+                        crit += ["FROM", _quote_search(sender)]
+                    if to:
+                        crit += ["TO", _quote_search(to)]
+                    if days:
+                        crit += ["SINCE", self._imap_date(days)]
+                    if query:
+                        qq = _quote_search(query)
+                        crit += ["OR", "OR", "SUBJECT", qq, "FROM", qq, "BODY", qq]
+                    uids = _uid_search(m, *(crit or ["ALL"]))[-max(1, int(count)):]
+                    found = _fetch_messages(m, uids)
+                for r in found:
+                    r["folder"] = "sent" if name != "INBOX" else "inbox"
+                results.extend(found)
+                if name != "INBOX":
+                    sent_found = True
+            except Exception as e:  # noqa: BLE001 - a missing Sent folder name is normal; try the next spelling
+                last_error = str(e)
+                log.debug("search_mail(%s): %s", name, e)
+        if not results and last_error and not sent_found and all(t != "INBOX" for t in targets):
+            return [{"error": f"Could not search the sent folder: {last_error}"}]
+        if not results and last_error and "INBOX" in targets and folder == "inbox":
+            return [{"error": f"Search failed: {last_error}"}]
+        self._last_inbox = list(reversed(results))                      # newest first, so "email 1" is the newest hit
+        return list(reversed(results))
+
+    def find_sent_to(self, address: str, days: int | None = None) -> dict:
+        """Has a mail been sent to ``address``? -> {"sent": bool, "count": n, "last": {...}} or {"error": ...}."""
+        addr = validate_address(address)
+        if not addr:
+            return {"error": "That does not look like a valid email address."}
+        hits = self.search_mail(to=addr, folder="sent", days=days, count=20)
+        if hits and "error" in hits[0]:
+            return {"error": hits[0]["error"]}
+        if not hits:
+            return {"sent": False, "count": 0}
+        last = hits[0]
+        return {"sent": True, "count": len(hits), "last": {"subject": last.get("subject", ""),
+                                                           "date": last.get("date", ""), "to": last.get("to", "")}}
 
     def get_email_count(self) -> dict:
         """Return unread and total count for inbox."""
@@ -557,10 +666,13 @@ class EmailEngine:
             return emails[0].get("error", "No emails.") if emails else "No emails."
         lines = []
         for i, e in enumerate(emails, 1):
-            lines.append(f"{i}. From: {e['from']}\n   Subject: {e['subject']}\n   Preview: {e['preview'][:150]}")
+            text = (e.get("clean") or e.get("preview") or "")[:500]
+            lines.append(f"{i}. From: {e['from']}\n   Subject: {e['subject']}\n   Content: {text}")
         prompt = (
-            f"Summarize these {len(emails)} unread emails concisely — "
-            f"one sentence each, note any urgent items:\n\n" + "\n\n".join(lines)
+            f"Summarize these {len(emails)} unread emails, one or two sentences each. State what each one says or "
+            "asks: who wants what, amounts, dates and deadlines, and whether I need to act. Never describe the email "
+            "(do not say 'it contains' or 'it mentions'), say the content itself. Ignore addresses, PIN codes, "
+            "legal footers and marketing text. Lead with anything urgent.\n\n" + "\n\n".join(lines)
         )
         try:
             return brain.ask(prompt)

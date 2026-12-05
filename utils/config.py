@@ -15,8 +15,8 @@ from utils.paths import data_file
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), '.env'), override=False)
 
 SUPPORTED_PROVIDERS = {
-    "groq":      {"env": "GROQ_API_KEY",      "model_env": "GROQ_MODEL",      "label": "Groq",              "placeholder": "gsk_...", "help": "console.groq.com/keys", "prefix": "gsk_", "default_model": "openai/gpt-oss-20b",
-                 "models": ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3-32b", "moonshotai/kimi-k2-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct", "groq/compound", "groq/compound-mini"]},
+    "groq":      {"env": "GROQ_API_KEY",      "model_env": "GROQ_MODEL",      "label": "Groq",              "placeholder": "gsk_...", "help": "console.groq.com/keys", "prefix": "gsk_", "default_model": "qwen/qwen3.8-27b",
+                 "models": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "allam-2-7b"]},
     "gemini":    {"env": "GEMINI_API_KEY",    "model_env": "GEMINI_MODEL",    "label": "Google Gemini",     "placeholder": "AIza...", "help": "aistudio.google.com/app/apikey", "prefix": "AIza", "default_model": "gemini-flash-latest",
                  "models": ["gemini-flash-latest", "gemini-3.8-flash", "gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash", "gemini-1.5-flash-8b", "gemini-1.5-pro"]},
     "openai":    {"env": "OPENAI_API_KEY",    "model_env": "OPENAI_MODEL",    "label": "OpenAI (GPT)",      "placeholder": "sk-...", "help": "platform.openai.com/api-keys", "prefix": "sk-", "default_model": "gpt-4o-mini",
@@ -87,7 +87,7 @@ def _env_path() -> str:
 _KNOWN_ENV_KEYS = {
     "ACTIVE_PROVIDER", "OLLAMA_URL", "OLLAMA_MODEL",
     "FLEXIE_EMAIL", "FLEXIE_PASS", "LOG_FILE",
-    "FLEXIE_VOICE", "FLEXIE_TTS_MODE",
+    "FLEXIE_VOICE", "FLEXIE_TTS_MODE", "FLEXIE_MODE",
     "FLEXIE_CONVERSATION_HISTORY_TURNS", "FLEXIE_CONVERSATION_HISTORY_CHARS",
     "FLEXIE_ROUTING_CONTEXT_TURNS", "FLEXIE_LLM_REQUEST_TIMEOUT",
     "FLEXIE_CODE_MAX_TOKENS", "FLEXIE_ARTIFACT_SOURCE_CHARS",
@@ -95,6 +95,7 @@ _KNOWN_ENV_KEYS = {
     "FLEXIE_ARTIFACT_BACKUP_DIR", "FLEXIE_JOB_TOKEN_BUDGET",
     "FLEXIE_OPENAI_BRIDGE_ENABLED", "FLEXIE_OPENAI_BRIDGE_PORT",
     "FLEXIE_CHEAP_FIRST_ENABLED", "FLEXIE_LOCAL_FIRST", "FLEXIE_ENGINE", "FLEXIE_ORB_STYLE", "FLEXIE_LEARN_PREFERENCES",
+    "FLEXIE_RAG_VECTOR_BUDGET",
     # Job/build pipeline tunables
     "FLEXIE_JOB_MAX_FILES", "FLEXIE_JOB_MAX_FILE_SIZE_KB",
     "FLEXIE_JOB_VENV_TIMEOUT", "FLEXIE_JOB_INSTALL_TIMEOUT",
@@ -280,7 +281,10 @@ class Config:
     CHEAP_FIRST_ENABLED = _env_bool("FLEXIE_CHEAP_FIRST_ENABLED", True)
     LOCAL_FIRST = _env_bool("FLEXIE_LOCAL_FIRST", True)
     LEARN_PREFERENCES = _env_bool("FLEXIE_LEARN_PREFERENCES", True)   # learn long-term preferences from what you say (core/preferences.py)
-    ENGINE = os.getenv("FLEXIE_ENGINE", "auto")
+    # Max seconds one turn waits for vector (Chroma + Ollama embedding) recall. Past it the turn
+    # proceeds with structured memory only. Raise it if your embedder is slow and you want its hits.
+    RAG_VECTOR_BUDGET = max(0.05, _env_number("FLEXIE_RAG_VECTOR_BUDGET", 1.0, float))
+    ENGINE =os.getenv("FLEXIE_ENGINE", "auto")
     ARTIFACT_BACKUP_DIR = os.getenv("FLEXIE_ARTIFACT_BACKUP_DIR", data_file(os.path.join("context", "artifact_backups")))
     # Build / Job pipeline tunables (all overridable via .env)
     JOB_MAX_FILES         = _env_number("FLEXIE_JOB_MAX_FILES", 60, int)
@@ -314,11 +318,11 @@ class Config:
     # Per-provider models (hot-reloadable via set_model)
     GROQ_MODEL      = os.getenv("GROQ_MODEL", SUPPORTED_PROVIDERS["groq"]["default_model"])
     # Tried in order when the main Groq model is rate-limited or errors (limits are per model)
-    GROQ_FALLBACK_MODELS = tuple(m.strip() for m in os.getenv("GROQ_FALLBACK_MODELS", "openai/gpt-oss-120b,qwen/qwen3.8-27b").split(",") if m.strip())
+    GROQ_FALLBACK_MODELS = tuple(m.strip() for m in os.getenv("GROQ_FALLBACK_MODELS", "openai/gpt-oss-120b").split(",") if m.strip())
     GEMINI_MODEL    = os.getenv("GEMINI_MODEL", SUPPORTED_PROVIDERS["gemini"]["default_model"])
-    # Groq legacy alias cleanup: old installs may have GROQ_MODEL=llama-* which is now decommissioned
-    if GROQ_MODEL in ("llama-3.1-8b-instant", "llama-3.3-70b-versatile", "llama-3.1-70b-versatile", "mixtral-8x7b-32768", "gemma2-9b-it"):
-        GROQ_MODEL = "openai/gpt-oss-20b"
+    # Groq legacy alias cleanup: replace decommissioned models with active default
+    if GROQ_MODEL in ("llama-3.1-8b-instant", "llama-3.3-70b-versatile", "llama-3.1-70b-versatile", "mixtral-8x7b-32768", "gemma2-9b-it", "openai/gpt-oss-20b"):
+        GROQ_MODEL = "qwen/qwen3.8-27b"
     OPENAI_MODEL    = os.getenv("OPENAI_MODEL", SUPPORTED_PROVIDERS["openai"]["default_model"])
     DEEPSEEK_MODEL  = os.getenv("DEEPSEEK_MODEL", SUPPORTED_PROVIDERS["deepseek"]["default_model"])
     ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", SUPPORTED_PROVIDERS["anthropic"]["default_model"])
@@ -326,6 +330,7 @@ class Config:
     COHERE_MODEL    = os.getenv("COHERE_MODEL", SUPPORTED_PROVIDERS["cohere"]["default_model"])
     TOGETHER_MODEL  = os.getenv("TOGETHER_MODEL", SUPPORTED_PROVIDERS["together"]["default_model"])
     ACTIVE_PROVIDER = os.getenv("ACTIVE_PROVIDER", "auto")  # auto | groq | openai | deepseek | gemini | anthropic | mistral | ollama
+    DEFAULT_MODE   = os.getenv("FLEXIE_MODE", "professional")
     OLLAMA_URL     = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
     OLLAMA_MODEL   = os.getenv("OLLAMA_MODEL", "tinyllama:latest")
     EMAIL_ADDRESS  = os.getenv("FLEXIE_EMAIL", "")
@@ -415,6 +420,12 @@ class Config:
     def set_active_provider(cls, provider: str) -> bool:
         provider = (provider or "auto").strip().lower()
         return _write_env_file({"ACTIVE_PROVIDER": provider})
+
+    @classmethod
+    def set_mode(cls, mode: str) -> bool:
+        mode = (mode or "professional").strip().lower()
+        cls.DEFAULT_MODE = mode
+        return _write_env_file({"FLEXIE_MODE": mode})
 
     @classmethod
     def reload(cls):

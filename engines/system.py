@@ -201,6 +201,18 @@ class SystemCtrl:
             return False
 
     @staticmethod
+    def type_text(text: str) -> bool:
+        """Types text into the currently focused window (used by dictation mode)."""
+        if not text or not pyautogui:
+            return False
+        try:
+            pyautogui.write(text, interval=0.01)
+            return True
+        except Exception as _e:
+            logging.debug("[engines/system.py:type_text] %s: %s", type(_e).__name__, _e)
+            return False
+
+    @staticmethod
     def get_active_window_title() -> str:
         """Returns the title of the active window."""
         try:

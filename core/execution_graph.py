@@ -42,7 +42,7 @@ class ExecutionGraph:
     def _load(self):
         if os.path.exists(self.storage_path):
             try:
-                with open(self.storage_path) as f:
+                with open(self.storage_path, encoding="utf-8") as f:
                     data = json.load(f)
                     for n in data.get("nodes", []):
                         node = ExecutionNode(n["id"], n["type"], n["content"])
@@ -54,7 +54,7 @@ class ExecutionGraph:
     def _save(self):
         os.makedirs(os.path.dirname(self.storage_path), exist_ok=True)
         try:
-            with open(self.storage_path, "w") as f:
+            with open(self.storage_path, "w", encoding="utf-8") as f:
                 json.dump({
                     "nodes": [n.to_dict() for n in self.nodes.values()]
                 }, f, indent=2)

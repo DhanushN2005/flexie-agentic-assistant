@@ -27,7 +27,7 @@ class Telemetry:
         }
 
         # Log to file
-        with open(self.log_path, "a") as f:
+        with open(self.log_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
         print(f"[Telemetry] {entry['cmd']} -> {entry['latency_ms']}ms ({status})")

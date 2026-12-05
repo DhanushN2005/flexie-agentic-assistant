@@ -19,7 +19,7 @@ class AdaptiveRouter:
     def _load(self):
         if os.path.exists(self.history_file):
             try:
-                with open(self.history_file) as f:
+                with open(self.history_file, encoding="utf-8") as f:
                     self.routes = json.load(f)
             except Exception as e:
                 self.logger.error(f"[ROUTER] Failed to load adaptive routes: {e}")
@@ -29,7 +29,7 @@ class AdaptiveRouter:
         if dir_name:
             os.makedirs(dir_name, exist_ok=True)
         try:
-            with open(self.history_file, "w") as f:
+            with open(self.history_file, "w", encoding="utf-8") as f:
                 json.dump(self.routes, f, indent=2)
         except Exception as e:
             self.logger.error(f"[ROUTER] Failed to save adaptive routes: {e}")

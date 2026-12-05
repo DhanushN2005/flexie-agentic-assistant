@@ -1,8 +1,9 @@
 import logging
 import re
-import subprocess
 import urllib.parse
 import webbrowser
+
+from utils.helpers import open_url_in_chrome
 
 _BROWSER_NAMES = ("chrome", "edge", "firefox", "browser", "opera", "brave")
 
@@ -56,7 +57,7 @@ def handle_search(orch, c):
     if not clean_query and any(b in cl for b in _BROWSER_NAMES):
         orch.speak("Opening your Google Chrome.")
         try:
-            subprocess.Popen(['start', 'chrome', 'https://www.google.com'], shell=True)
+            open_url_in_chrome('https://www.google.com')
         except Exception as _e:
             logging.debug("[core/handlers/search.py] Swallowed exception: %s: %s", type(_e).__name__, _e)
             webbrowser.open("https://www.google.com")
@@ -79,7 +80,7 @@ def handle_search(orch, c):
                 except Exception as _be:
                     logging.debug("BrowserEngine navigate failed, using OS: %s", _be)
             try:
-                subprocess.Popen(['start', 'chrome', url], shell=True)
+                open_url_in_chrome(url)
             except Exception as _e:
                 logging.debug("[core/handlers/search.py] OS launch error: %s", _e)
                 webbrowser.open(url)
@@ -95,7 +96,7 @@ def handle_search(orch, c):
 
         url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_query)}"
         try:
-            subprocess.Popen(['start', 'chrome', url], shell=True)
+            open_url_in_chrome(url)
         except Exception as _e:
             logging.debug("[core/handlers/search.py] Swallowed exception: %s: %s", type(_e).__name__, _e)
             webbrowser.open(url)

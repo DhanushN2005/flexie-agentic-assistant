@@ -50,10 +50,27 @@ class FlexieController:
         # Load Macros
         self.macros = self._load_macros()
 
+    def _save_meeting_summary(self, summary) -> bool:
+        """Write the meeting summary to <workspace>/flexie_meeting_summary.md; False if it could not be saved.
+
+        UTF-8 on purpose: the Windows default (cp1252) cannot encode the arrows, bullets and emoji
+        that LLM summaries routinely contain, which used to crash the write and lose the summary.
+        """
+        try:
+            from utils.paths import data_file
+            out_path = data_file(os.path.join("workspace", "flexie_meeting_summary.md"))
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(str(summary))
+            return True
+        except OSError as e:
+            logging.warning("[controller] could not save meeting summary: %s", e)
+            return False
+
     def _load_macros(self):
         try:
             if os.path.exists("macros.json"):
-                with open("macros.json") as f:
+                with open("macros.json", encoding="utf-8") as f:
                     return json.load(f)
         except Exception as _e:
             logging.debug("[core/controller.py:52] Swallowed exception: %s: %s", type(_e).__name__, _e)
@@ -128,6 +145,28 @@ class FlexieController:
         if self.pending_confirmation:
             return self._handle_confirmation(command)
 
+        # Staged email: "send it" / "cancel" / "change it to ..." answer the draft Flexie just read back.
+        from core.handlers.mail import handle_pending_mail_reply
+        reply = handle_pending_mail_reply(self.orch, command)
+        if reply is not None:
+            return reply
+
+        # Agent asked the user a question ("who should I send it to?"): the next message answers it.
+        from core.agent import handle_pending_agent_reply
+        reply = handle_pending_agent_reply(self.orch, command)
+        if reply is not None:
+            return reply
+
+        # Coding-agent gate: Flexie asked who should build something (or what to build) and awaits the answer.
+        from core.handlers.coding_agent import handle_contextual_query, handle_pending_reply
+        reply = handle_pending_reply(self.orch, command)
+        if reply is not None:
+            return reply
+        # "tell me the status" / "is it done?" / "fix that problem" while a coding agent is working or just finished
+        reply = handle_contextual_query(self.orch, command)
+        if reply is not None:
+            return reply
+
         # P0 Feature 10: Dictation Mode Bypass
         if self.dictation_active:
             if "stop dictation" in command.lower() or "end dictation" in command.lower():
@@ -175,9 +214,10 @@ class FlexieController:
                 else:
                     transcript = self.orch.memory.get_context(limit=20)
                 summary = self.orch.brain.ask(f"Summarize this meeting transcript and extract tasks:\n{transcript}")
-                with open("flexie_meeting_summary.md", "w") as f:
-                    f.write(summary)
-                self.orch.speak("Meeting summary saved to your workspace.")
+                if self._save_meeting_summary(summary):
+                    self.orch.speak("Meeting summary saved to your workspace.")
+                else:
+                    self.orch.speak("I couldn't save the meeting summary, but here it is: " + str(summary)[:300])
                 return
             else:
                 # Just log the transcript quietly

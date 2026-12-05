@@ -1,0 +1,19 @@
+{
+  "name": "flexiee-chatbot",
+  "version": "1.0.0",
+  "description": "Chatbot with web search and a settings page for API keys",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node smoke-test.js"
+  },
+  "keywords": [
+    "chatbot",
+    "web-search",
+    "llm"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

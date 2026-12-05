@@ -188,7 +188,7 @@ class VectorStore:
     @staticmethod
     def _unique_id(doc_id: str, text: str) -> str:
         """Same id + same text is idempotent; same id + different text must not collide."""
-        return f"{doc_id}-{hashlib.sha1((text or '').encode('utf-8', 'replace')).hexdigest()[:8]}"
+        return f"{doc_id}-{hashlib.sha1((text or '').encode('utf-8', 'replace'), usedforsecurity=False).hexdigest()[:8]}"
 
     def add_episode(self, doc_id: str, text: str, metadata: dict = None):
         """Indexes an episodic text chunk into the vector database.

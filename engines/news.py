@@ -48,6 +48,9 @@ class NewsEngine:
             if resp.status_code != 200:
                 logging.debug("[engines/news.py] feed HTTP %s", resp.status_code)
                 return None
+            if len(resp.content) > 2_000_000:      # a feed is a few KB; refuse a hostile/oversized document before parsing
+                logging.debug("[engines/news.py] feed too large, ignored")
+                return None
             root = ET.fromstring(resp.content)
             items = []
             for item in root.findall(".//item"):
