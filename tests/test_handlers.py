@@ -505,7 +505,7 @@ def test_dispatch_conversational_fallback(monkeypatch):
     handled = dispatch_intent(orch, "made_up_intent", "hello there", False)
     assert handled is True
     assert orch.brain.calls
-    assert orch.brain.calls[-1][1] == Config.SYSTEM_PROMPT_STANDARD  # standard prompt for professional mode
+    assert orch.brain.calls[-1][1].startswith(Config.SYSTEM_PROMPT_STANDARD)  # standard prompt + professional character
     assert orch.spoken[-1] == "summary result"
     assert orch.ctx.updated.get("query") == "hello there"
 

@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field
-from typing import Any, Callable
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 logger = logging.getLogger("Flexie.Agent.Tools")
 
@@ -98,6 +99,11 @@ CANONICAL_EXAMPLES = (
 _FAIL_STATUSES = {"blocked", "failed"}
 
 
+def ctl_ref(orch):
+    ctl = getattr(orch, "controller", None)
+    return ctl if ctl is not None and hasattr(ctl, "execute") else None
+
+
 def _run_command(orch, args: dict) -> ToolResult:
     cmd = args["command"].strip()
     if len(cmd) > 300:
@@ -109,19 +115,32 @@ def _run_command(orch, args: dict) -> ToolResult:
     if intent == "conversational" and conf < 0.5:
         return ToolResult(False, "Flexie does not recognise that as a command. Use one of the example phrases, or answer the "
                                  "user yourself with {\"final\": ...}.", no_effect=True)
+    from core.agent.catalogue import needs_confirmation
+    force = needs_confirmation(intent)             # irreversible or sends words to someone: the user must say confirm
+    if force:
+        from core.agent.injection import TAINT_REFUSAL, refuse_when_tainted
+        if refuse_when_tainted(orch):               # untrusted content tried to steer this run: no send/delete/spend
+            return ToolResult(False, TAINT_REFUSAL, no_effect=True)
     captured: list[str] = []
     orch._agent_capture = captured
     try:
         ctl = getattr(orch, "controller", None)
         if ctl is not None and hasattr(ctl, "execute"):
+            if force:
+                ctl._force_confirm_next = True
             status = ctl.execute(cmd, is_subcommand=True, silent=False, source="agent", depth=1)
         else:
+            if force:
+                return ToolResult(False, "this action needs the user's confirmation and no confirmation gate is available",
+                                  no_effect=True)
             status = orch.handle_command(cmd, is_subcommand=True, silent=False, source="agent", depth=1)
     except Exception as e:  # noqa: BLE001
         logger.warning("run_command(%r) failed: %s", cmd, e)
         return ToolResult(False, f"the command raised an error: {type(e).__name__}: {e}")
     finally:
         orch._agent_capture = None
+        if force and ctl_ref(orch) is not None:
+            ctl_ref(orch)._force_confirm_next = False     # never leaks into the next, unrelated command
     said = _shorten(" ".join(captured), 1200)
     if status == "awaiting_confirmation":
         return ToolResult(True, "Flexie asked the user to confirm this action; wait for their answer.", stop=True)
@@ -191,6 +210,9 @@ def _mail_sent_check(orch, args: dict) -> ToolResult:
 
 
 def _mail_stage(orch, args: dict) -> ToolResult:
+    from core.agent.injection import TAINT_REFUSAL, refuse_when_tainted
+    if refuse_when_tainted(orch):
+        return ToolResult(False, TAINT_REFUSAL, no_effect=True)
     from core.handlers.mail import _stage_draft
     from engines.email_engine import validate_address
     to = validate_address(args["to"])
@@ -244,9 +266,17 @@ def _now(orch, args: dict) -> ToolResult:
     return ToolResult(True, n.strftime("%A %Y-%m-%d %H:%M"))
 
 
+def _waiting_for(orch, args: dict) -> ToolResult:
+    from core import pending
+    found = pending.active(orch)
+    if not found:
+        return ToolResult(True, "Flexie is not waiting for any answer from the user.")
+    return ToolResult(True, "; ".join(f"{p.kind}: {p.asked} ({int(p.expires_in)} s left)" for p in found))
+
+
 def build_tools() -> dict[str, Tool]:
     """The tool catalogue. A function so tests (and later plugins) can extend or replace it."""
-    S, I, B, L = "string", "integer", "boolean", "list"
+    S, I, B, L = "string", "integer", "boolean", "list"  # noqa: E741
     tools = [
         Tool("run_command",
              "Run ONE canonical Flexie command (apps, files, music, volume, brightness, screenshot, web search, weather, "
@@ -274,5 +304,7 @@ def build_tools() -> dict[str, Tool]:
               "guests": {"type": L}, "details": {"type": S}, "with_meet": {"type": B}}, _calendar_event, "open"),
         Tool("meet_new", "Open Google Meet to start an instant meeting right now.", {}, _meet_new, "open"),
         Tool("current_time", "Today's date, weekday and local time.", {}, _now, "read"),
+        Tool("waiting_for", "What Flexie is currently waiting for the user to answer (a confirmation, a draft to send, a question).",
+             {}, _waiting_for, "read"),
     ]
     return {t.name: t for t in tools}

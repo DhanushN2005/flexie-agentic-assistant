@@ -278,7 +278,7 @@ def test_maybe_handle_off_never_touches_the_model(monkeypatch):
 
 def test_maybe_handle_on_runs_agent_and_reports_handled(monkeypatch):
     monkeypatch.setenv("FLEXIE_AGENT", "on")
-    o = FakeOrch(FakeBrain({"final": "Opened."}))
+    o = FakeOrch(FakeBrain({"tool": "current_time", "args": {}}, {"final": "Opened."}))
     assert maybe_handle(o, "do something odd", "do something odd", "conversational", 0.0) is True
     assert o.spoken == ["Opened."]
 
@@ -554,3 +554,37 @@ def test_new_source_files_contain_no_control_characters():
         text = open(f, encoding="utf-8").read()
         bad = [c for c in text if ord(c) < 32 and c not in "\t\r\n"]
         assert not bad, (f, [hex(ord(c)) for c in bad])
+
+
+def test_agent_asks_cloud_first_when_online_and_local_first_when_forced(monkeypatch):
+    import core.agent.loop as loop
+    seen = []
+
+    class B:
+        def ask(self, prompt, **kw):
+            seen.append(kw.get("skip_local"))
+            return '{"final": "ok"}'
+
+    monkeypatch.setattr("utils.helpers.is_online", lambda: True)
+    monkeypatch.delenv("FLEXIE_AGENT_LOCAL_FIRST", raising=False)
+    loop._ask_model(None, B(), "x")
+    monkeypatch.setenv("FLEXIE_AGENT_LOCAL_FIRST", "1")
+    loop._ask_model(None, B(), "x")
+    monkeypatch.setenv("FLEXIE_AGENT_LOCAL_FIRST", "0")
+    monkeypatch.setattr("utils.helpers.is_online", lambda: False)
+    loop._ask_model(None, B(), "x")
+    assert seen == [True, False, False]
+
+
+def test_final_without_any_tool_is_never_spoken_as_a_result():
+    """The model must not claim "your computer is locked" when it called nothing: hand back to the normal path."""
+    o = FakeOrch(FakeBrain({"final": "Your computer is now secured."}))
+    r = run(o, "tell me a fun story", tools={"t": tool("t", lambda orch, a: ToolResult(True, "x"))})
+    assert not r.handled and r.status == "final_without_action" and o.spoken == []
+
+
+def test_action_request_with_unverified_final_is_nudged_to_call_a_tool():
+    brain = FakeBrain({"final": "Done, it is locked."}, {"tool": "t", "args": {}}, {"final": "Locked."})
+    o = FakeOrch(brain)
+    r = run(o, "please lock my screen", tools={"t": tool("t", lambda orch, a: ToolResult(True, "locked"))})
+    assert r.handled and o.spoken == ["Locked."] and "nothing was done" in brain.prompts[1]

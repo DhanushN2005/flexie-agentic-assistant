@@ -1,0 +1,59 @@
+{"task_id": "para-001", "query": "could you pull up notepad for me", "expected": "app_op"}
+{"task_id": "para-002", "query": "i need a text editor", "expected": "app_op"}
+{"task_id": "para-003", "query": "get rid of chrome", "expected": "app_op"}
+{"task_id": "para-004", "query": "make it louder", "expected": "media"}
+{"task_id": "para-005", "query": "turn the sound down a bit", "expected": "media"}
+{"task_id": "para-006", "query": "it's too bright in here", "expected": "media"}
+{"task_id": "para-007", "query": "i'm stepping away, secure my computer", "expected": "power"}
+{"task_id": "para-008", "query": "put the pc to sleep please", "expected": "power"}
+{"task_id": "para-009", "query": "anything new in my inbox", "expected": "mail_check|check_mail|mail_count|inbox|gmail"}
+{"task_id": "para-010", "query": "did anyone email me today", "expected": "mail_check|check_mail|mail_search|inbox|gmail"}
+{"task_id": "para-011", "query": "what did the last mail say", "expected": "mail_read|mail_summarize"}
+{"task_id": "para-012", "query": "give me the gist of my latest email", "expected": "mail_summarize|mail_read|summarize"}
+{"task_id": "para-013", "query": "have i written to dhanush recently", "expected": "mail_sent|mail_search"}
+{"task_id": "para-014", "query": "find the mail from my bank", "expected": "mail_search"}
+{"task_id": "para-015", "query": "tell me about tomorrow's weather", "expected": "weather"}
+{"task_id": "para-016", "query": "do i need an umbrella", "expected": "weather"}
+{"task_id": "para-017", "query": "is it going to rain", "expected": "weather"}
+{"task_id": "para-018", "query": "what's happening in the world", "expected": "news"}
+{"task_id": "para-019", "query": "any headlines today", "expected": "news"}
+{"task_id": "para-020", "query": "remind me in ten minutes to stretch", "expected": "remind_me|alarm"}
+{"task_id": "para-021", "query": "wake me up at 6", "expected": "alarm|remind_me"}
+{"task_id": "para-022", "query": "how much is 15 percent of 240", "expected": "calc"}
+{"task_id": "para-023", "query": "what's 12 times 19", "expected": "calc"}
+{"task_id": "para-024", "query": "convert 5 miles to km", "expected": "convert"}
+{"task_id": "para-025", "query": "play something by arijit on youtube", "expected": "play_youtube"}
+{"task_id": "para-026", "query": "put on a lofi video", "expected": "play_youtube"}
+{"task_id": "para-027", "query": "look up how solar panels work", "expected": "search|research|wiki"}
+{"task_id": "para-028", "query": "find out about the latest ev prices", "expected": "search|research"}
+{"task_id": "para-029", "query": "who was ada lovelace", "expected": "wiki|search|intel"}
+{"task_id": "para-030", "query": "define serendipity", "expected": "dictionary|search"}
+{"task_id": "para-031", "query": "write a note that the meeting moved to friday", "expected": "take_note"}
+{"task_id": "para-032", "query": "jot down buy milk", "expected": "take_note|todo_list"}
+{"task_id": "para-033", "query": "add call mom to my list", "expected": "todo_list|take_note|remind_me"}
+{"task_id": "para-034", "query": "tell me a joke", "expected": "jokes"}
+{"task_id": "para-035", "query": "say something motivating", "expected": "quotes|jokes"}
+{"task_id": "para-036", "query": "what's on my screen", "expected": "awareness|vision_mode|vision_analyze"}
+{"task_id": "para-037", "query": "take a screenshot", "expected": "vision_capture|camera_capture|app_op"}
+{"task_id": "para-038", "query": "build me a todo app", "expected": "dev_build|build_project"}
+{"task_id": "para-039", "query": "create a website about me", "expected": "dev_build|build_project"}
+{"task_id": "para-040", "query": "make a python script that renames files", "expected": "code_gen|dev_build"}
+{"task_id": "para-041", "query": "start the focus timer", "expected": "pomodoro"}
+{"task_id": "para-042", "query": "how is my pc doing", "expected": "status"}
+{"task_id": "para-043", "query": "what's my battery level", "expected": "status"}
+{"task_id": "para-044", "query": "remember that my wifi password is on the fridge", "expected": "memory|memory_system"}
+{"task_id": "para-045", "query": "what did i tell you about my passport", "expected": "memory_search"}
+{"task_id": "para-046", "query": "translate good morning to hindi", "expected": "translate"}
+{"task_id": "para-047", "query": "summarize this page", "expected": "summarize|browser_extract|browser_tab"}
+{"task_id": "para-048", "query": "open youtube and search for guitar lessons", "expected": "browser_search|browser_navigate|play_youtube|app_op"}
+{"task_id": "para-049", "query": "go to github.com", "expected": "browser_navigate"}
+{"task_id": "para-050", "query": "show me what's in my downloads folder", "expected": "file_op|app_op"}
+{"task_id": "para-051", "query": "delete the old report file", "expected": "file_delete"}
+{"task_id": "para-052", "query": "rename draft.txt to final.txt", "expected": "file_rename|file_op"}
+{"task_id": "para-053", "query": "schedule a meeting with ravi tomorrow at 4pm", "expected": "calendar_event|remind_me|complex"}
+{"task_id": "para-054", "query": "create a google meet for friday 11am", "expected": "meet_new|calendar_event|complex"}
+{"task_id": "para-055", "query": "check my mail and then summarize the first one", "expected": "complex|mail_check|mail_summarize"}
+{"task_id": "para-056", "query": "open notepad and write hello then save it", "expected": "complex|app_op|file_save"}
+{"task_id": "para-057", "query": "search for pizza places then open the first result", "expected": "complex|search|browser_search"}
+{"task_id": "para-058", "query": "how are you", "expected": "social|conversational"}
+{"task_id": "para-059", "query": "thanks", "expected": "social|conversational"}

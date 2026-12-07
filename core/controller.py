@@ -211,6 +211,8 @@ class FlexieController:
                         f"{item.get('role', 'user')}: {item.get('content', '')}"
                         for item in context_getter(limit=20)
                     )
+                elif getattr(self.orch, "memory", None) is None:
+                    transcript = ""
                 else:
                     transcript = self.orch.memory.get_context(limit=20)
                 summary = self.orch.brain.ask(f"Summarize this meeting transcript and extract tasks:\n{transcript}")
@@ -306,7 +308,10 @@ class FlexieController:
                 or ps.grant_covers(perm_level)   # approved a moment ago for THIS running action
             )
         )
-        requires_approval = (is_dangerous or needs_level) and not approval_active
+        # The agent layer marks commands whose capability can't be undone or sends words to someone (core/agent/catalogue.py).
+        forced = bool(getattr(self, "_force_confirm_next", False))
+        self._force_confirm_next = False
+        requires_approval = (is_dangerous or needs_level or forced) and not approval_active
         if requires_approval:
             self.pending_confirmation = command
             self.pending_since = time.monotonic()
@@ -394,6 +399,8 @@ class FlexieController:
                     f"{item.get('role', 'user')}: {item.get('content', '')}"
                     for item in context_list
                 )
+            elif getattr(self.orch, "memory", None) is None:
+                context_str = ""                       # memory engine not running: nothing to learn from, but the command itself succeeded
             else:
                 context_str = self.orch.memory.get_context(limit=3)
                 if not isinstance(context_str, str):

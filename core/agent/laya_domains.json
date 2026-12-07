@@ -1,0 +1,126 @@
+{
+ "system": [
+  "app_op",
+  "media",
+  "power",
+  "status",
+  "vision_analyze",
+  "vision_capture",
+  "camera_capture",
+  "undo"
+ ],
+ "web": [
+  "research",
+  "wiki",
+  "browser_navigate",
+  "browser_control",
+  "news",
+  "weather",
+  "summarize",
+  "facts",
+  "quotes"
+ ],
+ "entertainment": [
+  "play_youtube",
+  "youtube",
+  "jokes"
+ ],
+ "mail": [
+  "mail_check",
+  "mail_count",
+  "mail_read",
+  "mail_summarize",
+  "mail_search",
+  "mail_send",
+  "mail_sent",
+  "mail_folders",
+  "mail_draft"
+ ],
+ "time_notes": [
+  "remind_me",
+  "alarm",
+  "list_reminders",
+  "take_note",
+  "todo_list",
+  "pomodoro"
+ ],
+ "tools": [
+  "calc",
+  "convert",
+  "dictionary",
+  "password",
+  "qr_code",
+  "translate",
+  "tip_calc",
+  "age_calc"
+ ],
+ "utilities": [
+  "body_metrics",
+  "color_info",
+  "hash_encoder",
+  "ip_lookup",
+  "json_fmt",
+  "lorem",
+  "text_tools",
+  "uuid"
+ ],
+ "files": [
+  "file_op",
+  "file_rename",
+  "file_delete",
+  "file_save",
+  "pdf",
+  "clipboard_mgr"
+ ],
+ "dev": [
+  "dev_build",
+  "code_gen",
+  "dev_explain",
+  "local_code_search"
+ ],
+ "jobs": [
+  "job_status",
+  "job_cancel",
+  "job_pause",
+  "job_resume",
+  "job_open",
+  "job_fix",
+  "job_undo"
+ ],
+ "memory": [
+  "memory_system",
+  "memory_search",
+  "knowledge_search"
+ ],
+ "modes": [
+  "mode",
+  "dictation_mode",
+  "meeting_mode",
+  "vision_mode",
+  "open_web_ui",
+  "close_web_ui",
+  "automation",
+  "awareness"
+ ],
+ "mail_actions": [
+  "mail_reply",
+  "mail_forward",
+  "mail_delete",
+  "mail_archive",
+  "mail_compose",
+  "mail_mark_read",
+  "mail_send_pending"
+ ],
+ "creative": [
+  "image_gen",
+  "image_download",
+  "notification"
+ ],
+ "people": [
+  "comm",
+  "chat_app"
+ ],
+ "agent": [
+  "agent_task"
+ ]
+}

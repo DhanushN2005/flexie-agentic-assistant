@@ -35,6 +35,7 @@ STANDING_TOPICS = {"name", "answer_length", "language", "units", "standing", "ti
 _SIGNAL = re.compile(
     r"\b(?:i\s+(?:really\s+|always\s+|usually\s+|generally\s+)?(?:prefer|like|love|hate|dislike|enjoy|can'?t\s+stand|don'?t\s+like|never|always|usually|use|work\s+as|live\s+in|am\s+(?:an?|the)\b)"
     r"|i'?m\s+(?:an?|the)\b|i'?m\s+called|my\s+(?:name|favou?rite(?:\s+\w+)?|job|role|timezone|language)\s+is|call\s+me|from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future"
+    r"|(?:in|for)\s+(?:all|every|each)\s+(?:of\s+)?(?:my\s+)?(?:projects?|code|apps?|repos?)\b|my\s+(?:projects?|code)\s+(?:should|must)\b"
     r"|please\s+always|always\s+(?:keep|use|give|reply|answer|speak|respond|show|explain|write|call|be)\b|stop\s+(?:calling|using|giving|saying)|don'?t\s+(?:call\s+me|give\s+me|use))",
     re.I)
 _QUESTION = re.compile(r"^\s*(?:what|which|who|when|where|why|how|do|does|did|is|are|can|could|would|will|should)\b|\?\s*$", re.I)
@@ -165,6 +166,9 @@ def extract_rules(text: str) -> list[dict]:
     m = re.search(r"\b(?:from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future|please\s+always|(?<!\bi\s)always)\s*,?\s*(" + _IMPERATIVE + r"\b.{3,100})", t, re.I)
     if m:
         add(f"Standing instruction: {_clip(m.group(1)).lower()}")
+    m = re.search(r"\b(?:(?:in|for)\s+(?:all|every|each)\s+(?:of\s+)?(?:my\s+)?(?:projects?|code|apps?|repos?)|my\s+(?:projects?|code)\s+(?:should|must))\s*,?\s*(.{6,100})", t, re.I)
+    if m:
+        add(f"Coding preference: {_clip(m.group(1)).lower()}")
     for m in re.finditer(r"\b(?:stop|don'?t)\s+(calling|using|giving|saying)\s+(.{3,60})", t, re.I):
         add(f"Does not want: {m.group(1).lower()} {_clip(m.group(2))}")
     return out

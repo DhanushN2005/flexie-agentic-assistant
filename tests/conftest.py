@@ -25,3 +25,10 @@ def _coding_agent_gate_off_by_default(monkeypatch):
 def _agent_layer_off_by_default(monkeypatch):
     """The agent layer calls a language model; tests of the keyword path must stay hermetic. Agent tests opt in."""
     monkeypatch.setenv("FLEXIE_AGENT", "off")
+
+
+@pytest.fixture(autouse=True)
+def _laya_off_by_default(monkeypatch):
+    """Laya runs as a localhost sidecar; tests of everything else must not depend on it. Decision tests opt in."""
+    monkeypatch.setenv("FLEXIE_LAYA", "off")
+    monkeypatch.setenv("FLEXIE_TRANSLATOR", "off")

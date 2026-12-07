@@ -42,8 +42,19 @@ def _mode_speech():
     return "; ".join(f"{n} — {d}" for n, d in MODE_MAP.items())
 
 
+_MODE_ALIASES = {"dev": "developer", "normal": "professional", "default": "professional", "work": "professional", "quiet": "focus"}
+
+
 def handle_mode(orch, c, silent):
+    if re.search(r"\b(?:list|show|tell me|read out)\b.*\bmodes\b", c or ""):
+        from core import modes
+        orch.speak(f"There are {len(Config.MODES)} modes. " + modes.describe_all())
+        return True
     mode = re.sub(r"(set mode to|set mode|switch mode to|switch mode|change mode to|change mode|mode to| flexie| mode)", "", c).strip()
+    if mode not in Config.MODES:
+        alias = [v for k, v in _MODE_ALIASES.items() if re.search(rf"\b{k}\b", c or "")]
+        if len(set(alias)) == 1 and not [m for m in Config.MODES if re.search(rf"\b{re.escape(m)}\b", c or "")]:
+            mode = alias[0]                       # "dev mode", "normal mode", "quiet mode"
     if mode not in Config.MODES:
         # "switch to hacker mode", "activate hacker mode", "enable minimal mode": find the mode name anywhere
         found = [m for m in Config.MODES if re.search(rf"\b{re.escape(m)}\b", c)]

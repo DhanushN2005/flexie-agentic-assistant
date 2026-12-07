@@ -297,6 +297,11 @@ class FlexieOrchestrator:
         from core.preferences import PreferenceStore
         self.preferences = PreferenceStore()
         self.preferences.on_change = self._push_prefs
+        try:
+            from core import coding_profile
+            coding_profile.set_store(self.preferences)     # every coding path reads the same live store
+        except Exception:  # noqa: BLE001
+            pass
         from core.self_model import CommandLog, SelfModel
         self.command_log = CommandLog()
         self.self_model = SelfModel(self)
@@ -553,6 +558,7 @@ class FlexieOrchestrator:
 
         self.send_to_ui("STATE", "SPEAKING")
         self.send_to_ui("SAY", full_text)
+        self._announce_pending()
         self.logger.info(f"Speaking: {text}")
         if len(full_text.split()) >= 3:
             self.ctx.last_spoken = full_text            # what "say that again" and "shorter" act on
@@ -1453,6 +1459,25 @@ class FlexieOrchestrator:
             "so the UI/bridge and the orchestrator share this run's token.",
         )
 
+    def _any_pending_question(self) -> bool:
+        try:
+            from core import pending
+            return pending.any_open(self)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _announce_pending(self):
+        """Tell every client what Flexie is waiting for, but only when that changed."""
+        try:
+            from core import pending
+            cur = pending.current(self)
+            sig = (cur.kind, cur.asked) if cur else None
+            if sig != getattr(self, "_pending_sig", None):
+                self._pending_sig = sig
+                pending.announce(self)
+        except Exception as e:  # noqa: BLE001
+            self.logger.debug("[pending] announce failed: %s", e)
+
     def _agent_handles(self, cmd, c, intent, confidence, is_subcommand, depth, source) -> bool:
         try:
             from core.agent import maybe_handle
@@ -1470,7 +1495,8 @@ class FlexieOrchestrator:
             or not self._speech_queue.empty()
             or getattr(voice, "is_speaking", False)
             or self._controller_pending()
-            or bool(getattr(self, "mail_draft", None)))
+            or bool(getattr(self, "mail_draft", None))
+            or self._any_pending_question())
 
     def _flush_speech(self):
         """Throw away speech that is queued or playing, at both layers (orchestrator and voice)."""
@@ -1515,6 +1541,8 @@ class FlexieOrchestrator:
         self._flush_speech()
         self.mail_draft = None                            # a half-built email is abandoned too
         self.agent_pending = None                         # and any question the agent was waiting on
+        if hasattr(self, "_coding_agent_pending"):
+            self._coding_agent_pending = None             # and which-coding-agent questions (stop never cleared these)
         if self._controller_pending():
             super(InterruptibleQueue, self.cmd_queue).put("cancel")   # resolved on the action worker
         elif getattr(self, "permission_system", None):
@@ -1526,6 +1554,7 @@ class FlexieOrchestrator:
             self.stop_event.clear()          # nothing was running, so nothing needs to see the flag
         self.send_to_ui("STATE", "IDLE")
         self.send_to_ui("SAY", "Stopped.")
+        self._announce_pending()
         try:
             self._speech_queue.put("Okay, stopped.")
         except Exception:  # noqa: BLE001

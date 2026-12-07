@@ -732,6 +732,7 @@ class Brain:
                 # Only hedge across distinct providers (avoid hammering same provider RPM on 1st call)
                 if name1 != name2:
                     tried.add(name1)
+                    hedged = False  # True once the backup was really launched
                     with ThreadPoolExecutor(max_workers=2) as pool:
                         f1 = pool.submit(call1)
                         done, _ = wait({f1}, timeout=hedge_delay)
@@ -745,6 +746,7 @@ class Brain:
                                 return text1
                         else:
                             # Primary is slow: launch hedged backup in parallel
+                            hedged = True
                             tried.add(name2)
                             f2 = pool.submit(call2)
                             done2, pending2 = wait({f1, f2}, return_when=FIRST_COMPLETED)
@@ -767,7 +769,8 @@ class Brain:
                                 self._report(pname, bool(t_res and str(t_res).strip()), "" if t_res else "no result")
                                 if accept(t_res):
                                     return t_res
-                    eligible = eligible[2:]
+                    # The backup only leaves the queue if it already ran; when the primary failed fast it is still next.
+                    eligible = eligible[2:] if hedged else eligible[1:]
 
             for name, call in eligible:
                 tried.add(name)

@@ -516,6 +516,47 @@ NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:ask|tell|have|let|get)\s+(?:the\s
 NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:open|launch|start|go\s+to|show)\s+(?:the\s+)?(?:chat\s?gpt|openai\s+chat|"
                         r"claude(?:\s+(?:chat|web|website|ai|app))?|gemini(?:\s+(?:chat|web|website|app))?)\b"
                         r"(?!\s*(?:code|cli))", "chat_app", 0.98))
+# Loose phrasings the paraphrase eval (evals/paraphrase_run.py) found the router confidently getting wrong.
+# All map to intents the agent gate treats as fuzzy, so the agent can rewrite them into an exact command.
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:get\s+rid\s+of|shut\s+down|kill|quit)\s+(?:the\s+)?(?:chrome|edge|firefox|notepad|spotify|vlc|word|excel|vs\s?code|browser)\s*$", "app_op", 0.85))
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:make|write|create|give)\s+(?:me\s+)?(?:a|an)\s+(?:\w+\s+)?(?:python|javascript|bash|powershell|node|java)\s+(?:script|program|function|snippet)\b", "code_gen", 0.9))
+NL_OVERRIDES.insert(0, (r"\bwhat\s+(?:did|have)\s+i\s+(?:tell|told|say|said|ask|asked)\s+(?:you\s+)?(?:about|regarding)\b", "memory_search", 0.9))
+# "shut down the pc" is the computer, not Flexie (the danger gate still asks before it happens).
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:shut\s*down|power\s*off|turn\s*off)\s+(?:the\s+|my\s+)?(?:pc|computer|laptop|system|machine)\s*$", "power", 0.97))
+# A website address is a page to open in the browser, not an application name.
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:open|go\s+to|visit|navigate\s+to|take\s+me\s+to|browse\s+to)\s+(?:https?://)?(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|in|dev|ai|co|edu|gov|app)\b\S*\s*$", "browser_navigate", 0.97))
+# ── Edge-case guards (found by probing tricky wording; see tests/test_edge_cases.py). Highest priority: inserted last. ──
+_DANGER_WORDS = r"(?:shut\s*down|shutdown|power\s*off|turn\s*off|restart|reboot|delete|erase|wipe|format|remove|uninstall|sleep|hibernate|log\s*off|sign\s*out)"
+# "can you shut down the pc" is a request for the computer, not for Flexie to quit
+NL_OVERRIDES.insert(0, (rf"^\s*(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:shut\s*down|power\s*off|turn\s*off|restart|reboot)\s+(?:the\s+|my\s+)?(?:pc|computer|laptop|system|machine)\b", "power", 0.97))
+# A bare verb with no object ("open", "delete", "send") is not a command: let the agent ask what is meant.
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:open|close|delete|remove|send|call|launch|search|find|text|email|message|forward|reply|rename|move|copy|install|uninstall|download)\s*[.!?]?\s*$", "conversational", 0.5))
+# Messaging "everyone" is a mass send: never a single quick command ("quit" inside it must not exit Flexie).
+NL_OVERRIDES.insert(0, (r"\b(?:call|text|message|email|mail|whatsapp|dm|ping|notify)\s+(?:everyone|everybody|all\s+(?:my\s+)?(?:contacts|friends|people|of\s+them))\b", "conversational", 0.5))
+# A QUESTION about a dangerous action is a question, not the action.
+NL_OVERRIDES.insert(0, (rf"^\s*(?:(?:how|why|what|when|where|which)\s+(?:do|does|did|can|could|would|should|will|is|are|happens|if|to)\b|(?:what|how)\s+(?:happens|about)\b|(?:would|is|does|do|did|will|should)\s+(?:it|that|this|there)\b|(?:is|are)\s+it\b).*\b{_DANGER_WORDS}\b", "search", 0.9))
+# Negation: "don't delete it", "do not shut down the pc" must never run the action they forbid.
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:don'?t|dont|do\s+not|never(?!\s*mind)|no\s+don'?t|stop\s+yourself\s+from|make\s+sure\s+(?:you\s+)?(?:don'?t|do\s+not|never))\s+\w+", "conversational", 0.9))
+# Mode switching phrasings seen in the telemetry log ("mode hacker", "dev mode?") plus natural ones; "go to focus mode" used to start a pomodoro.
+_MODE_NAMES = r"(?:professional|developer|dev|hacker|minimal|focus|normal|default|quiet|work)"
+NL_OVERRIDES.insert(0, (rf"^\s*(?:please\s+)?(?:switch|go|change|set|put\s+(?:me\s+)?in|enable|turn\s+on|activate|enter|use)\s+(?:to\s+|into\s+|me\s+(?:in|into)\s+)?"
+                        rf"(?:the\s+)?{_MODE_NAMES}\s+mode\b", "mode", 0.97))
+NL_OVERRIDES.insert(0, (rf"^\s*(?:set\s+)?mode\s+(?:to\s+)?{_MODE_NAMES}\b", "mode", 0.97))
+NL_OVERRIDES.insert(0, (r"^\s*(?:dev|developer|normal|default|quiet|professional|hacker|minimal)\s+mode\s*[?.!]*\s*$", "mode", 0.97))
+NL_OVERRIDES.insert(0, (r"\b(?:list|show|tell\s+me|read\s+out)\s+(?:me\s+)?(?:all\s+)?(?:the\s+)?(?:your\s+)?(?:available\s+)?modes\b", "mode", 0.97))
+# Slangy coding requests ("yo flexie code me a snake game", "gimme a function to ...", "whip up a quick calculator app"). Found by
+# routing real phrasings: the greeting prefix made the first read it as social, "gimme" read as undo, "run the tests" opened an app.
+NL_OVERRIDES.insert(0, (r"\b(?:code|whip\s+up|cook\s+up|put\s+together|hack\s+together|knock\s+up)\s+(?:me\s+)?(?:up\s+)?(?:a|an|the|some)\s+"
+                        r"(?:\w+\s+){0,5}(?:game|app|application|website|web\s*app|bot|api|tool|program|calculator|clock|timer|stopwatch|todo)\b",
+                        "dev_build", 0.96))
+NL_OVERRIDES.insert(0, (r"\b(?:make|build|create|write|set\s+up)\s+(?:me\s+)?(?:a|an)\s+(?:\w+\s+){0,3}"
+                        r"(?:api|backend|server|bot|scraper|cli|library|plugin)\b", "dev_build", 0.96))
+NL_OVERRIDES.insert(0, (r"\b(?:gimme|give\s+me|get\s+me|show\s+me|write\s+me|code\s+me|make\s+me|write|code)\s+(?:a|an|the|some)\s+(?:\w+\s+){0,3}"
+                        r"(?:function|snippet|regex|class|method|one-?liner|algorithm|sql\s+query)\b", "code_gen", 0.92))
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:run|execute)\s+(?:all\s+|the\s+|my\s+)?(?:unit\s+|python\s+|js\s+)?"
+                        r"(?:tests?|test\s+suite|pytest|npm\s+test|linter|lint)\b", "conversational", 0.5))
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:add|implement|include)\s+(?:a\s+|an\s+)?(?:\w+\s+){0,4}"
+                        r"(?:to|in|into)\s+(?:my|the)\s+(?:\w+\s+){0,2}(?:website|app|project|page|code|site)\b", "conversational", 0.5))
 _NL_COMPILED = [(re.compile(p, re.IGNORECASE), i, c) for p, i, c in NL_OVERRIDES]
 _TYPO_KEYS = list(TYPO_MAP.keys())
 _TYPO_MAXLEN = max(map(len, _TYPO_KEYS))

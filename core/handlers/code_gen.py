@@ -9,6 +9,15 @@ from pathlib import Path
 from utils.config import Config
 
 
+def _prefs(task):
+    """The user's stored coding style and tool choices (core/coding_profile.py); "" when there are none."""
+    try:
+        from core import coding_profile
+        return coding_profile.block(task)
+    except Exception:  # noqa: BLE001 - style is a bonus, never a reason to fail
+        return ""
+
+
 def _resolve_code_dir(save_path: str) -> str:
     """Resolve a reliable writable directory for generated files."""
     home = Path.home()
@@ -255,7 +264,7 @@ def _extend_active_artifact(orch, artifact, original):
     ])
     code = orch.brain.ask(
         prompt,
-        system_override="You are an expert programmer. Generate the requested new file and return only its complete code. Do not use tools or explain the change.",
+        system_override="You are an expert programmer. Generate the requested new file and return only its complete code. Do not use tools or explain the change." + _prefs(original),
         use_rag=False,
         max_tokens=Config.CODE_MAX_TOKENS,
         history=history,
@@ -357,7 +366,7 @@ Return ONLY the code, no explanations outside the code."""
 
     code = orch.brain.ask(
         prompt,
-        system_override="You are an expert programmer. Generate clean, well-commented code. Return ONLY the code. Do not use any tools or functions - just return the raw code text.",
+        system_override="You are an expert programmer. Generate clean, well-commented code. Return ONLY the code. Do not use any tools or functions - just return the raw code text." + _prefs(c),
         use_rag=False,
         max_tokens=Config.CODE_MAX_TOKENS,
         history=history,

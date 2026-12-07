@@ -765,6 +765,11 @@ Write the complete, production-ready source code for {file_spec.name} now:"""
             "You ALWAYS implement every feature fully. "
             "You output ONLY valid source code in a markdown code block — no prose, no explanations."
         )
+        try:
+            from core import coding_profile
+            system_prompt += coding_profile.block(spec.summary or spec.title)
+        except Exception:  # noqa: BLE001 - style is a bonus, never a reason to fail a build
+            pass
 
         raw_code = ""
         # A provider that is rate-limited or down makes Brain.ask return a *fallback sentence*

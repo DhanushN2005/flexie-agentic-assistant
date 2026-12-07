@@ -51,7 +51,8 @@ def _orch():
     o.sent = []
     o.send_to_ui = lambda *a, **k: o.sent.append(a)
     o.cmd_queue = InterruptibleQueue(o)
-    for n in ("_is_busy", "_flush_speech", "_on_incoming", "interrupt", "_controller_pending"):
+    for n in ("_is_busy", "_flush_speech", "_on_incoming", "interrupt", "_controller_pending", "_any_pending_question",
+              "_announce_pending"):
         setattr(o, n, types.MethodType(getattr(O, n), o))
     return o
 

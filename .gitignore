@@ -89,3 +89,9 @@ logs/mobile_access.log
 .venv-gateway/
 .tmp_audit/
 .flexie_agent_shadow.jsonl
+.flexie_laya_shadow.jsonl
+
+.venv-train/
+training/data/
+training/out/
+training/data_private/

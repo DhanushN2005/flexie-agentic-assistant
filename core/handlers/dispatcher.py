@@ -101,6 +101,8 @@ def handle_social(orch, c):
     cmd = re.sub(r"^[,\.\!\?\s]+", "", cmd).strip()
     for trigger, response in SOCIAL_RESPONSES.items():
         if cmd == trigger or cmd.startswith(trigger):
+            from core import modes
+            response = modes.social_reply(getattr(orch, "current_mode", None), trigger, response)     # focus / minimal / hacker stay short
             orch.ctx.update(last_response=response, query=c)
             recorder = getattr(orch, "record_response", None)
             if callable(recorder):
@@ -141,25 +143,15 @@ def handle_conversational(orch, c):
         if routed_intent == "code_gen":
             return handle_code_gen(orch, c)
     orch.send_to_ui("STATE", "PROCESSING")
-    MODE_PROMPTS = {
-        "professional": Config.SYSTEM_PROMPT_STANDARD,
-        "developer": Config.SYSTEM_PROMPT_DEVELOPER,
-        "hacker": Config.SYSTEM_PROMPT_HACKER,
-        "minimal": Config.SYSTEM_PROMPT_MINIMAL,
-        "focus": Config.SYSTEM_PROMPT_FOCUS,
-    }
-    MODE_MAX_TOKENS = {
-        "professional": None,
-        "developer": 1024,
-        "hacker": 512,
-        "minimal": 64,
-        "focus": 64,
-    }
-    sys_p = MODE_PROMPTS.get(orch.current_mode, Config.SYSTEM_PROMPT_STANDARD)
+    from core import modes
+    sys_p = modes.prompt_for(orch.current_mode)       # Config prompt + the mode's CHARACTER block + how to read slang
     prefs = getattr(orch, "preferences", None)
     if prefs is not None and getattr(Config, "LEARN_PREFERENCES", True):
         try:
             sys_p += prefs.prompt_block(c)                       # what Flexie has learned about this user, only the relevant lines
+            from core import coding_profile
+            if coding_profile.is_coding_request(c):
+                sys_p += coding_profile.block(c)                 # style / tools / stack from earlier projects
             from core.preferences import extract_rules, is_candidate
             if is_candidate(c) and not extract_rules(c):         # unusual phrasing: let the model try, quietly, after we answer
                 def _learn_bg(text=c):
@@ -201,7 +193,7 @@ def handle_conversational(orch, c):
             sys_p += "\n\n[Recent Session Context]:\n" + "\n".join(ctx_parts)
     except Exception:
         pass
-    max_tokens = MODE_MAX_TOKENS.get(orch.current_mode)
+    max_tokens = modes.max_tokens_for(orch.current_mode)
     history = _conversation_history(orch, c)
     chunks = []
     buffer = ""

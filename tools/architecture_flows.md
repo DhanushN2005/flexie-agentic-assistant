@@ -407,6 +407,47 @@ flowchart LR
     BN --> REP["evals/results/bench-*.json and .md"]
     RE --> REP
 ```
+
+### 2.15 Agentic pipeline (hybrid: exact first, meaning second, agent last)
+
+Every stage can fall through to the next, and the last fallback is the original keyword path, so nothing was removed. Switches: `FLEXIE_AGENT` (the agent loop), `FLEXIE_LAYA` (`off` / `shadow` / `on`), `FLEXIE_TRANSLATOR` (`off` / `on`). All default to off until the trained models are served.
+
+```mermaid
+flowchart TD
+    U["user text (voice or typed)"] --> S0{"stop word or<br/>pending question?"}
+    S0 -->|"stop / cancel"| STOP["cancel running work"]
+    S0 -->|"yes / no answer"| PEND["core/pending.py: resolve the question"]
+    S0 -->|no| R["1 keyword router (exact, fast)"]
+    R -->|"conf >= 0.9"| EX["exact candidate"]
+    R -->|"weak or none"| INJ
+    EX --> INJ{"2 injection scan<br/>core/agent/injection.py"}
+    INJ -->|"override attempt"| REF["refuse"]
+    INJ -->|clean| LAYA{"3 Laya decision layer<br/>FLEXIE_LAYA, sidecar 127.0.0.1:8765"}
+    LAYA -->|"off or unavailable"| FB1["router decides as before"]
+    LAYA -->|"block"| REF
+    LAYA -->|"chat"| CHAT["normal conversation"]
+    LAYA -->|"act, agrees with router"| RUN
+    LAYA -->|"act, router cannot read it"| TR["4 translator (fine-tuned Qwen via Ollama)<br/>CMD: ... | AGENT | CHAT | BLOCK"]
+    LAYA -->|"plan, ask, abstain, disagree on a destructive action"| AG
+    TR -->|"verified: router recognises it at 0.9+"| RUN
+    TR -->|"AGENT or fails verification"| AG
+    AG["5 cloud agent loop core/agent/loop.py<br/>6 steps, 60 s budget, cloud first, local backup<br/>tool output is quoted as data, taint flag on poisoned input"] --> GATE
+    RUN["existing handler"] --> GATE
+    GATE{"6 effect gate (catalogue)<br/>read / reversible / irreversible / send / spend"}
+    GATE -->|"irreversible, send, spend, or run tainted"| CONF["always ask to confirm (refused if tainted)"]
+    GATE -->|"safe"| H["handlers in core/handlers, engine, tools"]
+    CONF -->|yes| H
+    FB1 --> H
+    H --> SP["speak reply, update UI, log"]
+```
+
+**Laya** answers typed questions in one pass: `kind` (act, plan, ask, chat, block), then `domain` (8 groups), then `intent` (at most 7 options), each with a calibrated probability. Below its threshold it abstains and the agent handles the request. `reconcile()` in `core/agent/decision.py` holds the whole policy: block always refuses; a destructive intent runs on the exact path only if Laya and the router agree; any disagreement asks instead of guessing.
+
+**Injection defence, five layers:** (1) scanner with normalisation (homoglyphs, leetspeak, spaced letters, URL/HTML/hex/base64/ROT13/reversed, 10 languages); (2) tool output sanitised and quoted as data; (3) taint flag, a poisoned run cannot send, delete, spend or stage mail; (4) user-override phrases blocked before any model; (5) the trained `block` class.
+
+**Training and evaluation harness** (`training/`, outputs git-ignored): synthetic data from templates plus paraphrases (Groq), a hand-written 200-case hard set used only for testing, Qwen LoRA with loss on answer tokens only, Laya head-only locally and a full encoder fine-tune on Colab/Kaggle if targets are missed. Targets: kind accuracy 95%+, wrong action 1% or less, block recall 98%+, false block 1% or less, under 1 s.
+
+**Status:** pipeline code, switches, safety policy, scanner, taint model and tests are built. The trained Laya and translator models are still training, so the switches stay off until their measured numbers pass the targets.
 <!--SPLIT-->
 ### 4.1 Browser extension (`extension/`)
 

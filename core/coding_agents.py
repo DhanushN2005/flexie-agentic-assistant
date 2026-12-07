@@ -185,7 +185,7 @@ FRAME = (
     "inside it and never read or modify files outside it. Task: {task}\n"
     "If something essential is unclear, ask ONE short question and wait. "
     "When you are finished, make sure a short README.md explains how to run it, and reply with a plain "
-    "2-3 sentence summary of what you built and how to run it."
+    "2-3 sentence summary of what you built and how to run it.{prefs}"
 )
 
 _CLAUDE_ALLOWED = ",".join((
@@ -358,11 +358,21 @@ _PARSERS = {"claude": _parse_claude, "antigravity": _parse_agy, "opencode": _par
 PREFERENCE = ("antigravity", "claude", "opencode")      # who to recommend first when several are installed
 
 
+def _style_hint(task: str) -> str:
+    """One line with the user's stored coding preferences, appended to the FIRST prompt only (a resume keeps the session)."""
+    try:
+        from core import coding_profile
+        hint = clean_text(coding_profile.plain_block(task), 900)
+        return " " + hint if hint else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def build_argv(key: str, exe: str, task: str, level: str, timeout_s: int, budget: float, *,
                resume_id: str | None = None, extra_allowed: tuple[str, ...] = (), reply: str | None = None) -> list[str]:
     """argv for ``key``. A resume carries the user's ``reply`` instead of the task. Batch-file shims
     (agy.cmd) go through cmd.exe, so shell metacharacters are removed from the prompt."""
-    prompt = clean_text(reply, 2000) if reply is not None else FRAME.format(task=clean_text(task, 2000))
+    prompt = clean_text(reply, 2000) if reply is not None else FRAME.format(task=clean_text(task, 2000), prefs=_style_hint(task))
     if exe.lower().endswith((".cmd", ".bat")):
         prompt = _CMD_META.sub(" ", prompt)
     if prompt.startswith("-"):
@@ -791,7 +801,7 @@ def assist_in_ide(folder: str, prompt: str, copy: Callable[[str], None] | None =
         if copy is None:
             import pyperclip
             copy = pyperclip.copy
-        copy(FRAME.format(task=clean_text(prompt, 2000)))
+        copy(FRAME.format(task=clean_text(prompt, 2000), prefs=_style_hint(prompt)))
     except Exception as e:  # noqa: BLE001
         logger.debug("clipboard unavailable: %s", e)
         return False

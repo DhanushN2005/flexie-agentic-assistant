@@ -429,6 +429,16 @@ def _strip_markdown_fences(raw: str) -> str:
     return text
 
 
+def _coding_prefs(request: str) -> str:
+    """The user's stored coding preferences (language, framework, style) so a new project starts the way their old ones did."""
+    try:
+        from core import coding_profile
+        b = coding_profile.block(request)
+        return b + " If a preference names a stack, use it for the stack field when it can do the job." if b else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def generate_project_spec(
     user_request: str,
     brain: Any = None,
@@ -504,7 +514,7 @@ Output ONLY the raw JSON object. No markdown fences, no prose, no comments.
                     "Every file must have a detailed purpose of at least 15 words. "
                     "The summary must describe ALL major features. "
                     "Never produce fewer than 3 files for a web project."
-                ),
+                ) + _coding_prefs(user_request),
                 use_rag=False,
             )
             cleaned = _strip_markdown_fences(raw_response or "")
