@@ -8,8 +8,6 @@ Trust model: an MCP server is third-party code and everything it returns is untr
 DATA. Tools default to USER_CONFIRMATION (only an explicit per-server ``readOnlyTools``
 list in the config can downgrade to READ_ONLY), output is capped and wrapped in
 ``<untrusted_tool_output>``, and server-initiated messages never complete our requests.
-
-Inspired by the MCP architecture in Monaw Agent and Ari VoiceCommand.
 """
 from __future__ import annotations
 

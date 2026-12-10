@@ -136,6 +136,19 @@ def handle_conversational(orch, c):
     if re.fullmatch(r"(?:please\s+)?(?:stop|stop\s+it|stop\s+that|stop\s+talking|stop\s+speaking|be\s+quiet|shut\s+up|enough)[.!]?", (c or "").strip().lower()):
         orch.speak("Okay.")  # nothing is running to stop; acknowledge instead of asking the model
         return True
+    if re.fullmatch(r"(?:ok(?:ay)?|yes|yeah|yep|yup|sure|alright|all\s+right|fine|go\s+on|go\s+ahead|continue|proceed|no|nope|nah|hmm+|hm+|uh\s*huh|right|cool|great|nice|thanks?|thank\s+you)[.!?\s]*", (c or "").strip().lower()):
+        # A lone yes / no / okay with nothing waiting for it. Never search for it ("Yes or YES most often refers to...").
+        asked = str(getattr(getattr(orch, "ctx", None), "last_spoken", "") or "").strip().endswith("?")
+        word = (c or "").strip().lower()
+        if re.match(r"(?:no|nope|nah)\b", word):
+            orch.speak("Okay, I won't." if asked else "Okay.")
+        elif asked:
+            orch.speak("I'm not sure what you're answering. That question has expired, so please say it again.")
+        elif re.match(r"(?:thanks?|thank)", word):
+            orch.speak("You're welcome.")
+        else:
+            orch.speak("Okay.")
+        return True
     router = getattr(orch, "router", None)
     route = getattr(router, "route", None)
     if callable(route):
@@ -234,6 +247,13 @@ def handle_conversational(orch, c):
 
 def dispatch_intent(orch, intent, c, silent):
     """Runs the intent execution chain. Preserves the historical elif dispatch order."""
+    try:
+        from core import feature_registry
+        handled = feature_registry.dispatch(orch, intent, c)
+        if handled is not None:
+            return handled
+    except Exception as _e:  # noqa: BLE001
+        logging.debug("[dispatcher] feature dispatch skipped: %s", _e)
     try:
         if intent in ("artifact_open", "artifact_run", "artifact_edit", "artifact_extend"):
             return handle_artifact_command(orch, f"{intent}:{c}")
@@ -392,6 +412,12 @@ def dispatch_intent(orch, intent, c, silent):
             return handle_research(orch, c)
         if intent == "automation":
             return handle_automation(orch, c)
+        if intent == "doctor":
+            from core.handlers.doctor import handle_doctor
+            return handle_doctor(orch, c)
+        if intent == "schedule":
+            from core.handlers.schedule import handle_schedule
+            return handle_schedule(orch, c)
         if intent in ("search", "browser_search"):
             # Situation-aware upgrade: if a browser is already open and user says
             # "search for X" without specifying knowledge lookup, prefer browser search

@@ -8,7 +8,14 @@ import os
 import subprocess
 import sys
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:  # fresh PC: the installer below needs .env loaded first, so get python-dotenv now
+    if getattr(sys, "frozen", False):
+        raise
+    print("[Installer] Installing python-dotenv...")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "python-dotenv"])
+    from dotenv import load_dotenv
 
 # Load Environment Variables
 load_dotenv()
@@ -90,7 +97,19 @@ def _shutdown(assistant, ui_proc):
     except Exception as _e:
         logging.debug("[main.py:shutdown] cleanup failed: %s: %s", type(_e).__name__, _e)
 
-    # 2. Cleanup UI Process (never leave it orphaned)
+    # 2. Stop a dashboard bridge started by the HUD (TerminateProcess below skips the HUD's own atexit) and the gateway
+    try:
+        from interface.launcher import stop_any_bridge
+        stop_any_bridge()
+    except Exception as _e:
+        logging.debug("[main.py:shutdown] bridge stop failed: %s: %s", type(_e).__name__, _e)
+    try:
+        from core.handlers.mobile import stop_gateway
+        stop_gateway()
+    except Exception as _e:
+        logging.debug("[main.py:shutdown] gateway stop failed: %s: %s", type(_e).__name__, _e)
+
+    # 3. Cleanup UI Process (never leave it orphaned)
     if ui_proc:
         try:
             ui_proc.terminate()

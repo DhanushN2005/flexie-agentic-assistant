@@ -53,7 +53,7 @@ Legend: [x] done and tested, [~] in progress, [ ] not started, [?] needs the use
 - [ ] Make those 2 timing tests tolerant of slow process start
 - [x] 2026-12-06 `docs/AGENTIC_LAYER.md` covers catalogue and pending modules
 - [ ] Gitignore or move `research_notes/` and `reports/` [?]
-- [ ] Persona wording ("Jarvis") in README, voice.py, config prompt [?]
+- [x] Persona wording in README, voice.py, config prompt
 
 ## H. Prompt-injection defence
 - [x] 2026-12-06 `core/agent/injection.py`: scanner (override, fake roles, tool-call smuggling, exfiltration, hidden characters, shell, 4 languages), sanitiser (tool output quoted as data, role markers defused), taint flag

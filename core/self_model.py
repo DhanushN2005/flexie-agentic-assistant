@@ -60,13 +60,13 @@ class CommandLog:
     def __init__(self, maxlen: int = 30):
         self._items: deque = deque(maxlen=maxlen)
 
-    def add(self, cmd: str, intent: str | None, ok: bool, error: str | None, reply: str | None, ms: float) -> None:
+    def add(self, cmd: str, intent: str | None, ok: bool, error: str | None, reply: str | None, ms: float, tainted: bool = False) -> None:
         if ok and reply_looks_failed(reply):
             ok, error = False, error or reply
         self._items.append({
             "cmd": (cmd or "")[:200], "intent": intent or "unknown", "ok": bool(ok),
             "error": (error or "")[:300] or None, "reply": (reply or "")[:300] or None,
-            "ms": round(ms), "ts": time.time(),
+            "ms": round(ms), "ts": time.time(), "tainted": bool(tainted),
         })
 
     def last(self, n: int = 1) -> list[dict]:

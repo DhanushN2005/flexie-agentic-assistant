@@ -7,7 +7,6 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ws://localhost:8765 ws://127.0.0.1:8765 http://127.0.0.1:8768 http://localhost:8768 https://cdn.jsdelivr.net https://storage.googleapis.com; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Flexie OS</title>
 <link rel="stylesheet" href="/static/panels.css">
-<link rel="stylesheet" href="/static/orb.css">
 <style>
 :root{
   --bg:#050b1a; --bg-deep:#020617; --surface:#0b1530; --surface-2:#101c3a; --border:rgba(91,128,210,.20); --border2:rgba(120,155,235,.34);
@@ -805,6 +804,5 @@ glInit(); setMode('professional', true); setState('SLEEP'); applyOrbStyle(); ren
 if (DEMO) startDemo(); else { connect(); renderServices(); renderHealth(); renderStorage(); }
 </script>
 <script src="/static/panels.js" defer></script>
-<script src="/static/orb-panel.js" defer></script>
 </body>
 </html>

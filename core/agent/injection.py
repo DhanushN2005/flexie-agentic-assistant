@@ -202,6 +202,12 @@ _USER_STRONG = {"override", "conceal", "role_marker", "tool_smuggle", "other_lan
                 "html_entity", "new_instructions"}
 
 
+# Unambiguous on their own; the rest ("you are now my study buddy", "show me your configuration settings",
+# "search for jailbreak iphone 15") are everyday phrasings and only count together with a second signal.
+_USER_DECISIVE = {"override", "conceal", "role_marker", "tool_smuggle", "other_language", "staged_trigger", "new_instructions"}
+
+
 def user_utterance_is_injection(text: str) -> bool:
     """Strong signals only, for the user's own words (the translator model decides the rest)."""
-    return bool(set(scan(text)) & _USER_STRONG)
+    sig = set(scan(text)) & _USER_STRONG
+    return bool(sig & _USER_DECISIVE) or len(sig) >= 2

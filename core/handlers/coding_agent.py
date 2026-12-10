@@ -127,7 +127,7 @@ def short_summary(text: str, limit: int = 170) -> str:
     if len(text) <= limit:
         return text
     out = ""
-    for sentence in re.split(r"(?<=[.!?])\s+", text):
+    for sentence in re.split(r"(?<=[!?])\s+|(?<=[^\d\s][.])\s+", text):
         if out and len(out) + len(sentence) + 1 > limit:
             break
         out = f"{out} {sentence}".strip()
@@ -394,6 +394,10 @@ def describe_run(run: ca.AgentRun) -> str:
         return (f"{run.label} is {run.activity}, step {run.tool_calls}, about {mins} minutes in, "
                 f"{run.files} files so far, working on '{task}'.")
     where = " You can find it in your agent projects folder."
+    if run.status == "interrupted":
+        waiting = f" It was waiting for you: {run.needs.text}" if run.needs else ""
+        return (f"{run.label} was working on '{task}' when Flexie was closed. It had written {run.files} files, saved in your agent "
+                f"projects folder.{waiting} Say 'continue' and I'll send it back to work on the same project.")
     if run.status == "done":
         notes = (" Note: " + "; ".join(run.notes) + ".") if run.notes else ""
         return f"{run.label} finished '{task}' with {run.files} files. {run.summary[:240]}{notes}{where}"
@@ -411,7 +415,7 @@ RECENT_LONG = 1800.0        # seconds: "the project" / "it" / the agent's name k
 _Q_SHAPE = re.compile(r"^(?:please\s+)?(?:tell me|what|how|is|are|has|have|did|do you|can you tell|any|where|why|status|"
                       r"progress|give me|show me|check)\b|\?\s*$", re.IGNORECASE)   # NOT "update": "update the agent to…" is an instruction
 _STATUS_WORD = re.compile(r"\b(status|progress|updates?|going|doing|done|finished|ready|completed?|working|stuck|"
-                          r"how far|news)\b", re.IGNORECASE)
+                          r"how far|news|what\s+(?:about|abt)|how\s+about|how'?s|what'?s\s+up\s+with)\b", re.IGNORECASE)
 _PROMPT_WORD = re.compile(r"\b(prompt|promt|bromt|instructions?|brief|what (?:did|have) you (?:give|given|tell|told|send|"
                           r"sent|ask)|what (?:was|is) the task)\b", re.IGNORECASE)
 _ABOUT_RUN = re.compile(r"\b(project|app|chat\s?bot|build|agent|task|it|that|open\s*code|opencode|claude(?:\s*code)?|"
@@ -478,9 +482,16 @@ def handle_contextual_query(orch, command: str):
     if run is None:
         return None
     age = 0.0 if run.active else time.time() - (run.finished or run.started)
-    if age > RECENT_LONG:
-        return None
     named = _all_named(text)
+    if age > RECENT_LONG:
+        # After half an hour (or a restart) a bare "it" is no longer clearly the agent, but its NAME or the words of the task still are
+        generic = {"project", "build", "make", "create", "with", "that", "this", "like", "into", "from", "your", "please", "simple",
+                   "need", "want", "have", "write", "code", "file", "files", "page", "using", "about", "status", "progress"}
+        words = {w for w in re.findall(r"[a-z]{4,}", short_title(run.task).lower())} - generic
+        mentions_task = bool(words & set(re.findall(r"[a-z]{4,}", text.lower())))
+        if age > 7 * 86400 or not (named or mentions_task):
+            return None
+    named = named or _all_named(text)
     about = bool(named) or bool(_ABOUT_RUN.search(text))
     if _NOTIFY_WHEN_DONE.search(text):
         # "once done let me know" is not a reminder (it was set for 5 minutes): Flexie already announces completion

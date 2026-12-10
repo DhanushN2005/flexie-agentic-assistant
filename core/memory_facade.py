@@ -76,6 +76,60 @@ class MemoryFacade:
     def _brain_vectors(self):
         return getattr(getattr(self.orch, "brain", None), "vector_store", None)
 
+    def _keyword_index(self):
+        """Keyword index for hybrid recall: ``orch.keyword_index``, the vector store's, or the default."""
+        try:
+            from core.hybrid_search import KeywordIndex, get_default_index
+        except Exception as e:  # noqa: BLE001
+            logger.debug("[MEMORY] keyword index unavailable: %s", e)
+            return None
+        ki = getattr(self.orch, "keyword_index", None)
+        if isinstance(ki, KeywordIndex):
+            return ki
+        vs = self._brain_vectors()
+        kw = getattr(vs, "_kw", None) if vs is not None else None
+        if callable(kw):
+            try:
+                ki = kw()
+            except Exception:  # noqa: BLE001
+                ki = None
+            if isinstance(ki, KeywordIndex):
+                return ki
+        try:
+            return get_default_index()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("[MEMORY] keyword index unavailable: %s", e)
+            return None
+
+    def search(self, query: str, limit: int = 5) -> list[dict]:
+        """Recall memories: keyword + vector hits fused with RRF; vector-only on any error.
+
+        Returns ``[{"id", "text", "metadata", ...}]`` best first.
+        """
+        vs = self._brain_vectors()
+        vector_fn = None
+        if vs is not None:
+            vector_fn = getattr(vs, "search_episodes_vector", None) or getattr(vs, "search_episodes", None)
+        try:
+            from core.hybrid_search import hybrid_search
+            return hybrid_search(query, limit, vector_fn, self._keyword_index())
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[MEMORY] hybrid search failed, vector only: %s", e)
+        if vector_fn is None:
+            return []
+        try:
+            return list(vector_fn(query, limit) or [])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[MEMORY] vector search failed: %s", e)
+            return []
+
+    recall = search
+
+    def backfill_keyword_index(self) -> int:
+        """One-time: index memories stored before hybrid search existed. Not run automatically."""
+        from core.hybrid_search import backfill
+        return backfill(self._keyword_index(), orch=self.orch)
+
     def remember_fact(
         self,
         key: str,
@@ -121,6 +175,9 @@ class MemoryFacade:
             if vs:
                 _try("vector_store", lambda: vs.add_episode(
                     unique_key("fact", raw_fact), raw_fact, {"source": source}))
+        ki = self._keyword_index()
+        if ki is not None:   # already scrubbed above; the index scrubs again defensively
+            _try("keyword_index", lambda: ki.add(unique_key("fact", raw_fact), raw_fact, key=key, source=source))
         self._invalidate_answers()
         return written
 
@@ -195,6 +252,10 @@ class MemoryFacade:
         if pr and hasattr(pr, "forget_matching"):
             _run("preferences", lambda: pr.forget_matching(target))
 
+        lr = self._store("learning")
+        if lr is not None and hasattr(lr, "forget"):
+            _run("learning", lambda: lr.forget(target))
+
         ctx = self._store("ctx") or self._store("context_memory")
         if ctx and hasattr(ctx, "forget_matching"):
             _run("context", lambda: ctx.forget_matching(target))
@@ -213,6 +274,14 @@ class MemoryFacade:
                 _run("vector_store", lambda: vs.forget_matching(target))
         else:
             _missing("vector_store")
+
+        # Privacy: the keyword index holds a copy of the text, so forget must reach it too.
+        try:
+            ki = self._keyword_index()
+        except Exception:  # noqa: BLE001
+            ki = None
+        if ki is not None:
+            _run("keyword_index", lambda: ki.forget_matching(target))
 
         # Rewrite BOTH wiki copies now (not debounced) so a forgotten fact is not
         # readable from data/MEMORY.md or workspace/MEMORY.md for another few seconds.

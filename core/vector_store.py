@@ -47,6 +47,10 @@ class VectorStore:
         self._consec_errors = 0
         self._cooldown_until = 0.0
         self._pending: list[tuple[str, str, dict]] = []
+        # Keyword index for hybrid recall (core.hybrid_search). Only the default store
+        # (no explicit db_dir) uses the process-wide index; tmp/test stores stay vector-only.
+        self._kw_default = db_dir is None
+        self.keyword_index = None
         # Importing chromadb and probing Ollama costs ~6 s; do it off the startup path. Any
         # access to the collection waits for it (bounded), so callers see no API change.
         self._ready = threading.Event()
@@ -199,6 +203,7 @@ class VectorStore:
             self.logger.info(f"Episode '{doc_id}' skipped: contains secret-like text.")
             return
         doc_id = self._unique_id(doc_id, text)
+        self._kw_add(doc_id, text, metadata)
         metadata = dict(metadata or {})
         metadata.setdefault("ts", time.time())   # lets prune_older_than() age episodes out
         if self.collection:
@@ -217,7 +222,45 @@ class VectorStore:
             self.logger.error(f"VectorStore queue full — dropping oldest episode '{overflow[0]}'.")
         self.logger.warning(f"Episode '{doc_id}' queued ({len(self._pending)} pending).")
 
+    # -- keyword index (hybrid recall) -----------------------------------------
+    def _kw(self):
+        """The keyword index used for hybrid recall, or None (vector-only)."""
+        ki = self.__dict__.get("keyword_index")
+        if ki is not None:
+            return ki
+        if self.__dict__.get("_kw_default"):
+            try:
+                from core.hybrid_search import get_default_index
+                return get_default_index()
+            except Exception as e:  # noqa: BLE001
+                logging.getLogger("VectorStore").debug("keyword index unavailable: %s", e)
+        return None
+
+    def _kw_add(self, doc_id: str, text: str, metadata: dict | None):
+        ki = self._kw()
+        if ki is None:
+            return
+        try:
+            ki.add(doc_id, text, source=str((metadata or {}).get("source", "") or "vector_store"))
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("VectorStore").debug("keyword index add failed: %s", e)
+
     def search_episodes(self, query: str, limit: int = 3) -> list[dict[str, Any]]:
+        """Hybrid recall: keyword (exact names, dates, subjects) + vector hits fused with RRF.
+
+        Without a keyword index, or on any hybrid error, this is plain vector search.
+        """
+        ki = self._kw()
+        if ki is not None:
+            try:
+                from core.hybrid_search import hybrid_search
+                return hybrid_search(query, limit, self.search_episodes_vector, ki)
+            except Exception as e:  # noqa: BLE001
+                logging.getLogger("VectorStore").debug("hybrid search failed, vector only: %s", e)
+        return self.search_episodes_vector(query, limit)
+
+    def search_episodes_vector(self, query: str, limit: int = 3) -> list[dict[str, Any]]:
+        """Vector-only (Chroma) search."""
         if self._in_cooldown():
             return []
         if self.collection and self.rag_available:
@@ -244,6 +287,12 @@ class VectorStore:
         if not needle:
             return 0
         removed = 0
+        ki = self._kw()
+        if ki is not None:   # privacy: the keyword copy goes too (not counted: it is a copy, not a memory)
+            try:
+                ki.forget_matching(needle)
+            except Exception as e:  # noqa: BLE001
+                logging.getLogger("VectorStore").warning("keyword index forget failed: %s", e)
         kept = [p for p in self._pending if needle not in p[1].lower()]
         removed += len(self._pending) - len(kept)
         self._pending = kept

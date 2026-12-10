@@ -226,7 +226,6 @@ Revised order: P0, then fix the 5 `test_fix_llm` failures, then P1a bake-off, th
 ## 7. Risks and decisions for you
 - P1 sends your sentence (not files) to the LLM provider you already use; offline mode keeps working on regex only.
 - A Google OAuth client is needed for the real Meet API (P3 step 2).
-- The "Jarvis" persona wording is still in the system prompt; say if you want it removed.
 - Laya: download only from its own Hugging Face page, verify the licence and record the SHA-256; a ModernBERT-based model
   most likely needs `torch` and `transformers` (UNVERIFIED, not checked), which would be a large install: check the
   package's real dependencies and size, and `pip-audit` it, before adding anything to `requirements.txt`.

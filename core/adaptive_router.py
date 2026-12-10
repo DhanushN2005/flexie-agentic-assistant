@@ -10,6 +10,8 @@ class AdaptiveRouter:
     and directly map frequent commands to their resulting atomic actions.
     Now features fast fuzzy matching via Jaccard similarity to catch phrasing variations.
     """
+    MAX_ROUTES = 2000
+
     def __init__(self, history_file: str = "context/routing_history.json"):
         self.logger = logging.getLogger("Flexie.AdaptiveRouter")
         self.history_file = history_file
@@ -52,6 +54,9 @@ class AdaptiveRouter:
         if not success:
             return
 
+        from core.memory_manager import contains_secret
+        if contains_secret(raw_command):                     # a learned route must never keep a secret
+            return
         cmd = raw_command.lower().strip()
         if cmd not in self.routes:
             self.routes[cmd] = {"intent": resolved_intent, "hits": 1}
@@ -59,6 +64,8 @@ class AdaptiveRouter:
             if self.routes[cmd]["intent"] == resolved_intent:
                 self.routes[cmd]["hits"] += 1
 
+        while len(self.routes) > self.MAX_ROUTES:            # bounded: drop the least used
+            self.routes.pop(min(self.routes, key=lambda k: self.routes[k]["hits"]))
         # Persist after every verified success so learnings survive restarts
         self._save()
 

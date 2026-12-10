@@ -26,6 +26,7 @@ from core.handlers.files import (
     handle_file_save,
     handle_knowledge_search,
 )
+import pytest
 from core.handlers.media import handle_media, handle_play_youtube, handle_youtube
 from core.handlers.system import (
     handle_app_op,
@@ -838,8 +839,16 @@ def test_youtube_skips_ad():
 
 def test_youtube_advanced_control():
     orch = make_orch()
+    orch.yt.is_session_active = lambda: True        # controls act only on a YouTube session Flexie started
     assert handle_youtube(orch, "full screen") is True
     assert "controlled" in orch.spoken
+
+
+def test_youtube_control_without_session_does_not_open_a_browser():
+    orch = make_orch()
+    orch.yt.is_session_active = lambda: False
+    assert handle_youtube(orch, "pause video") is True
+    assert any("nothing to control" in s for s in orch.spoken)
 
 
 def test_youtube_search_navigates():
@@ -847,6 +856,43 @@ def test_youtube_search_navigates():
     assert handle_youtube(orch, "search for lofi beats on youtube") is True
     assert orch.browser.navigated
     assert "www.youtube.com" in orch.browser.navigated[0]
+
+
+class _ActiveYT:
+    def __init__(self):
+        self.calls = []
+
+    def is_session_active(self):
+        return True
+
+    def control_player(self, action):
+        self.calls.append(action)
+        return "controlled " + action
+
+
+@pytest.mark.parametrize("phrase,action", [
+    ("stop song", "pause"), ("stop the song on youtube", "pause"), ("pause music", "pause"), ("stop music", "pause"),
+    ("resume the song", "resume"), ("close the youtube tab", "close"), ("close u tube", "close"),
+])
+def test_youtube_stop_pause_close_control_the_player_and_never_search(phrase, action):
+    orch = make_orch()
+    orch.yt = _ActiveYT()
+    assert handle_youtube(orch, phrase) is True
+    assert orch.yt.calls == [action]
+    assert not orch.browser.navigated
+
+
+def test_youtube_close_without_a_session_says_so_and_does_not_search():
+    orch = make_orch()
+    assert handle_youtube(orch, "close the youtube tab") is True
+    assert not orch.browser.navigated
+    assert any("no youtube tab" in s.lower() for s in orch.spoken)
+
+
+def test_youtube_correction_sentence_is_not_turned_into_a_search():
+    orch = make_orch()
+    orch.yt = _ActiveYT()
+    assert handle_youtube(orch, "stop song means stop it from playing not to search") is not True or not orch.browser.navigated
 
 
 def test_media_prioritizes_active_youtube():

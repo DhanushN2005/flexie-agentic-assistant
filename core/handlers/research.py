@@ -10,6 +10,12 @@ def handle_research(orch, c):
     # Extract query and save location
     query, save_path = _parse_research_query(c)
 
+    try:
+        from core.search_query import build as _build_query
+        query = _build_query(orch, query or c) or query         # a real query, not the spoken sentence (uses the conversation)
+    except Exception as _e:  # noqa: BLE001
+        logging.debug("[research] query rewrite skipped: %s", _e)
+
     if not query:
         orch.speak("What would you like me to research?")
         return True
@@ -21,6 +27,19 @@ def handle_research(orch, c):
     search_results = _web_search(query)
 
     # Step 2: Get comprehensive summary from LLM
+    if is_price_query(query):
+        prompt = (f"The user wants prices or a comparison: {query}\n\nWeb search results:\n{search_results}\n\n"
+                  "Answer ONLY from these results. List the specific products or sellers with the price each result shows "
+                  "(keep the currency), one per line, cheapest first when you can tell. If a price is not in the results, say "
+                  "'price not shown' for it; NEVER invent or estimate a price. If the results contain no usable prices, say that "
+                  "plainly and suggest checking the shop's own page. No definitions, no background, under 120 words.")
+        summary = orch.brain.ask(prompt, system_override="You report prices exactly as found in the given search results. Never invent numbers. Do not use tools.")
+        if summary:
+            orch.speak(summary)
+            orch.ctx.update(last_response=summary, query=query, last_search=query, current_topic=query)
+        else:
+            orch.speak("I couldn't find prices for that.")
+        return True
     prompt = f"""You are a research assistant providing detailed information. Provide a COMPREHENSIVE summary about: {query}
 
 Web search results for reference:
@@ -85,9 +104,17 @@ Write in a clear, informative style. Use headings and bullet points for readabil
     else:
         # Just display/speak the result
         orch.speak(summary)
-        orch.ctx.update(last_response=summary, query=query)
+        orch.ctx.update(last_response=summary, query=query, last_search=query, current_topic=query)
 
     return True
+
+
+_PRICE_WORDS = re.compile(r"\b(?:price|prices|prise|cost|costs|cheap|cheapest|under\s+\d|below\s+\d|budget|compare|comparison|vs|versus|deal|deals|offer|offers|rs|inr)\b|[₹$]", re.I)
+
+
+def is_price_query(query: str) -> bool:
+    """Shopping questions get a short, price-only answer from the results, not a 300-word encyclopedia entry."""
+    return bool(_PRICE_WORDS.search(query or ""))
 
 
 def _parse_research_query(c):

@@ -7,7 +7,7 @@ CHARACTER block is added on top, so nothing that worked is replaced.
 
 Selectable personalities (Config.MODES): professional, developer, hacker, minimal, focus.
 Runtime modes (not personalities): meeting (the meeting-mode intent sets it), dictation (types what you say), vision mode
-(camera / orb panel), mobile mode (phone link). ``meeting`` has a profile because it is a ``current_mode`` value.
+(camera; the 3D orb panel was removed), mobile mode (phone link). ``meeting`` has a profile because it is a ``current_mode`` value.
 """
 from __future__ import annotations
 

@@ -260,6 +260,10 @@ _OPENCODE_ALLOW = ("python *", "python3 *", "py *", "pytest *", "pip install *",
                    "Write-Output *", "Write-Host *", "Select-Object *", "Where-Object *", "Sort-Object *",
                    "Format-Table*", "Format-List*", "Out-String*", "Get-Location*", "Get-Item *", "Get-Command *",
                    "Resolve-Path *", "Join-Path *", "Split-Path *", "pwd*",
+                   # read-only version / package checks and the PowerShell pipe sink (seen asking permission for `Out-Null` and
+                   # `pip --version` in a real session)
+                   "Out-Null*", "pip --version*", "pip list*", "pip show *", "pip freeze*", "python --version*", "python3 --version*",
+                   "py --version*", "node --version*", "node -v*", "npm --version*", "npm -v*",
                    # creating / writing files is the job; the agent can already do it through its edit tool
                    "Set-Content *", "Add-Content *", "Out-File *", "New-Item *", "Copy-Item *")
 _OPENCODE_DENY = tuple(dict.fromkeys((
@@ -881,6 +885,15 @@ def launch_python(folder: str, file: str, *, wait_s: float = 3.0, popen: Callabl
         with os.fdopen(fd, "wb") as err:
             proc = popen([py, file], cwd=folder, env=scrubbed_env(), stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=err, creationflags=flags)
+        # AI-written code: put it in a capped Job Object (memory, process count, killed when Flexie exits).
+        # core/security/sandbox.py; a no-op off Windows, with FLEXIE_SANDBOX=0, or for a fake popen.
+        with contextlib.suppress(Exception):
+            from core.security import sandbox as _sandbox
+            if _sandbox.contain(proc):
+                with contextlib.suppress(Exception):
+                    from core.security import audit_log
+                    audit_log.record("sandbox.run", source="agent", result="started", detail=f"python {file}",
+                                     cwd=folder, contained=True)
         deadline = time.monotonic() + wait_s
         while proc.poll() is None and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -971,6 +984,76 @@ class CodingAgentManager:
         # Makes "paused -> running / done / cancelled" atomic: the user's answer, a cancel and the expiry timer
         # can all arrive at once, and exactly one of them may win (otherwise on_done fires twice).
         self._state_lock = threading.Lock()
+        # Runs are remembered across a restart (a restart used to wipe them: "what about the food app?" then started a NEW build).
+        # Tests that use the default folder never touch the real store.
+        self._persist = self._root_override is not None or "PYTEST_CURRENT_TEST" not in os.environ
+        self._load()
+
+    # ---- persistence: a small JSON file in the agent projects folder
+    STORE_NAME = ".flexie_runs.json"
+    KEEP_RUNS = 25
+
+    def _store_path(self) -> str:
+        return os.path.join(self.root, self.STORE_NAME)
+
+    def _save(self) -> None:
+        if not self._persist:
+            return
+        try:
+            with self._lock:
+                runs = sorted(self._runs.values(), key=lambda r: r.started)[-self.KEEP_RUNS:]
+                data = [{
+                    "id": r.id, "agent_key": r.agent_key, "label": r.label, "task": r.task, "cwd": r.cwd, "status": r.status,
+                    "started": r.started, "finished": r.finished, "summary": r.summary, "error": r.error, "files": r.files,
+                    "activity": r.activity, "tool_calls": r.tool_calls, "session_id": r.session_id, "resumes": r.resumes,
+                    "pauses": r.pauses, "notes": list(r.notes), "extra_allowed": list(r.extra_allowed),
+                    "needs": ({"kind": r.needs.kind, "text": r.needs.text, "rules": list(r.needs.rules), "refused": list(r.needs.refused)}
+                              if r.needs else None),
+                } for r in runs]
+            os.makedirs(self.root, exist_ok=True)
+            path = self._store_path()
+            tmp = path + ".tmp"
+            for attempt in range(4):                       # a locked file (antivirus / indexer) is retried, never fatal
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(data, f, indent=1)
+                    os.replace(tmp, path)
+                    return
+                except OSError:
+                    time.sleep(0.4 * (attempt + 1))
+        except Exception as e:  # noqa: BLE001
+            logger.debug("could not save coding-agent runs: %s", e)
+
+    def _load(self) -> None:
+        """Bring back the runs of an earlier session. One that was still working when Flexie quit is marked 'interrupted'
+        (its process is gone) but keeps its project folder and session id, so 'continue' can resume it."""
+        if not self._persist:
+            return
+        try:
+            with open(self._store_path(), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return
+        for r in data if isinstance(data, list) else []:
+            try:
+                needs = r.get("needs")
+                run = AgentRun(str(r["id"]), str(r["agent_key"]), str(r.get("label", r["agent_key"])), str(r.get("task", "")),
+                               str(r.get("cwd", "")), status=str(r.get("status", "done")), started=float(r.get("started") or 0),
+                               finished=r.get("finished"), summary=str(r.get("summary", "")), error=str(r.get("error", "")),
+                               files=int(r.get("files") or 0), activity=str(r.get("activity", "")), tool_calls=int(r.get("tool_calls") or 0),
+                               session_id=str(r.get("session_id", "")), resumes=int(r.get("resumes") or 0), pauses=int(r.get("pauses") or 0),
+                               notes=list(r.get("notes") or []), extra_allowed=list(r.get("extra_allowed") or []),
+                               needs=Needs(str(needs["kind"]), str(needs["text"]), list(needs.get("rules") or []),
+                                           list(needs.get("refused") or [])) if isinstance(needs, dict) else None)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if run.status in ("running", "needs_input", "finishing"):
+                run.status = "interrupted"
+                run.error = "Flexie was closed while it was working"
+                run.finished = run.finished or time.time()
+            if run.cwd and os.path.isdir(run.cwd):
+                run.files = _count_files(run.cwd)
+            self._runs[run.id] = run
 
     @classmethod
     def get_instance(cls) -> CodingAgentManager:
@@ -992,6 +1075,7 @@ class CodingAgentManager:
             run.cancel_event.set()
             with contextlib.suppress(Exception):
                 self._tracker.kill_all(run.id)
+        self._save()
 
     # ---- discovery
     @property
@@ -1066,6 +1150,7 @@ class CodingAgentManager:
             run.session_id = resume_session or ""
             run.extra_allowed = list(extra_allowed)
             self._runs[run.id] = run
+        self._save()
         run.meta["exe"] = exe
         run.meta["level"] = level or autonomy()
         run.meta["timeout"] = int(timeout_s if timeout_s is not None else env_float("FLEXIE_CODING_AGENT_TIMEOUT", 900.0))
@@ -1205,6 +1290,7 @@ class CodingAgentManager:
                 run.pauses += 1
                 run.files = _count_files(run.cwd)
                 self._emit(run, "needs_input", needs=needs)
+                self._save()
                 return
         elif not failed:
             _, refused = detect_needs(final)
@@ -1230,6 +1316,7 @@ class CodingAgentManager:
         run.needs = None
         run.files = _count_files(run.cwd)
         run.finished = time.time()
+        self._save()
         if run.on_done is not None:
             try:
                 run.on_done(run)

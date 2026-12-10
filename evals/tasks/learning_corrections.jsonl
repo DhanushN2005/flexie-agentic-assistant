@@ -1,0 +1,31 @@
+{"phrase": "gimme some tunes", "expected": "media", "canonical": "play music", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "shush", "expected": "media", "canonical": "mute", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "lemme see my unread stuff", "expected": "mail_check", "canonical": "check my email", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "any new notes from people", "expected": "mail_check", "canonical": "check my email", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "do i need a brolly today", "expected": "weather", "canonical": "weather", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "lights down a bit", "expected": "media", "canonical": "brightness down", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "screen is too bright", "expected": "media", "canonical": "brightness down", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "get notepad going", "expected": "app_op", "canonical": "open notepad", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "shut the browser", "expected": "app_op", "canonical": "close chrome", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "how much juice is left", "expected": "status", "canonical": "battery status", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "jot this down buy milk", "expected": "take_note", "canonical": "take a note buy milk", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "skip this one", "expected": "youtube", "canonical": "next track", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "read me my emails", "expected": "mail_check", "canonical": "check my email", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "what's it like out", "expected": "weather", "canonical": "weather", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "too dark in here", "expected": "media", "canonical": "brightness up", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "lights up", "expected": "media", "canonical": "brightness up", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "turn it down", "expected": "media", "canonical": "volume down", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "too loud", "expected": "media", "canonical": "volume down", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "silence please", "expected": "media", "canonical": "mute", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "get chrome going", "expected": "app_op", "canonical": "open chrome", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "am i charging", "expected": "status", "canonical": "battery status", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "check my wifi", "expected": "status", "canonical": "wifi status", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "write down call the bank", "expected": "take_note", "canonical": "take a note call the bank", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "throw on a playlist", "expected": "media", "canonical": "play music", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "capture my display", "expected": "vision_capture", "canonical": "take a screenshot", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "time me for ten minutes", "expected": "alarm", "canonical": "set a timer for 10 minutes", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "pause it", "expected": "youtube", "canonical": "pause music", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "capital of france", "expected": "search", "canonical": "what is the capital of france", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "light it up a little", "expected": "media", "canonical": "brightness up", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "too quiet", "expected": "media", "canonical": "volume up", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "ring me in 15 minutes", "expected": "remind_me", "canonical": "remind me in 15 minutes", "router_before": "conversational", "router_conf": 0.0}

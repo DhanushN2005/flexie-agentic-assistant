@@ -14,37 +14,46 @@ from utils.sqlite_util import fast_connect
 # ---------------------------------------------------------------------------
 CAPABILITY_GROUPS = [
     ("System & PC",
-     "control apps, volume, brightness, media keys, screen snapping, power (with auth), "
-     "and system status like CPU, RAM, battery."),
+     "control apps, volume, brightness, media keys, screen snapping, power (lock, sleep, restart, shut down, "
+     "cancel shutdown; risky ones ask you first), system status like CPU, RAM, battery, a health check "
+     "(say 'run diagnostics' or python -m core.doctor), and install my own optional Python packages."),
     ("Browser & Web",
      "open websites, search the web, drive Chrome with clicks, tabs, scrolls and forms, "
-     "control YouTube (play, skip ads, pause, captions), and host a live web dashboard."),
+     "control YouTube (play, skip ads, pause, captions), host a live web dashboard, a phone view on your "
+     "local network, and an MCP server so other AI tools can use my safe commands."),
     ("Coding & Dev",
      "write, generate, debug and run code, explain repositories, auto-build apps, "
      "search your codebase, run safe terminal commands, and scaffold projects."),
     ("Vision & Screen",
      "take screenshots, analyze or describe your screen when a vision model is available (otherwise "
      "I read the text on it with OCR), debug an error visible on screen, capture photos from your "
-     "webcam, download images from a web search or a page, and open vision mode, the hand-gesture orb."),
+     "webcam, and download images from a web search or a page. The old 3D vision-mode orb has been removed."),
     ("Voice & Speech",
-     "listen via mic and reply by voice, adjust speech rate/language, and run "
+     "listen via mic and reply by voice, keep listening for commands while music plays, approve or cancel by "
+     "voice, offline speech recognition with faster-whisper, adjust speech rate/language, and run "
      "voice-controlled hands-free gestures from the web UI."),
     ("Files & Email & Messaging",
      "open, rename, move, delete and organize files and folders, read and summarize PDFs, "
-     "check and send email, message on WhatsApp."),
+     "check, read and summarize email, draft and reply (nothing is sent until you approve), message on "
+     "WhatsApp, and chat with me from Telegram when you set up a bot token."),
     ("Information",
-     "answer questions with AI, web research with summaries, weather, news, time, "
-     "definitions, translations, Wikipedia, and local file knowledge search."),
+     "answer questions with AI, web research with summaries, deep research with cited sources, weather, "
+     "news, time, definitions, translations, Wikipedia, local file knowledge search, and search over your "
+     "Obsidian vault, Notion pages and RSS feeds once connected."),
     ("Memory & Notes",
-     "remember facts about you, keep chat history and notes, recall them on demand, "
-     "and learn your preferences over time."),
+     "remember facts about you, list everything you asked me to remember, forget on request, keep chat "
+     "history and notes, pick up facts from conversation automatically, and remember the approvals you gave."),
     ("Productivity & Automation",
-     "set reminders, alarms, timers, notifications and pomodoros, run daily briefings, "
-     "auto-save files, organize your desktop, and schedule recurring automations."),
+     "set reminders, alarms, timers, notifications and pomodoros, a calendar (local, or Google Calendar once "
+     "connected), a morning digest, scheduled tasks ('every day at 9 ...'), named routines, website and price "
+     "monitors, proactive alerts, profiles, auto-save files, organize your desktop, and an audit log of my actions."),
     ("Utility Tools",
      "calculator, unit conversion, QR codes, passwords, dictionaries, UUIDs, JSON "
      "formatting, hashing, text tools, colors, tip splitting, BMI, age, image generation, "
      "quotes and jokes."),
+    ("3D Modelling",
+     "make 3D models from a description ('make a 3d model of a desk lamp'), from built-in designs (mug, table, chair, "
+     "house, tree, snowman, rocket, car) or simple shapes, saved as OBJ with colours and STL for 3D printing."),
 ]
 
 # Things Flexie explicitly CANNOT do (honest limitation awareness).
@@ -55,8 +64,10 @@ LIMITATIONS = [
     "I cannot unlock your phone, password-protected files, or accounts that require 2-factor verification.",
     "I cannot read your mind — you must speak, type, or gesture a command.",
     "I cannot describe a picture unless a vision model answers, and I cannot read the tab you are viewing in your own Chrome.",
-    "I refuse destructive or unsafe actions: restricted words are filtered and power/shutdown commands require your authorization phrase.",
-    "I am desktop-only: mobile apps, and cloud-hosted deployments are out of scope.",
+    "Risky actions (delete, shutdown, sending mail or messages, running commands) always wait for your yes, and I refuse instructions hidden in web pages or emails.",
+    "I run on your Windows PC: your phone can reach me through the local phone view, but I am not a mobile app or a cloud service.",
+    "I only install Python packages I use myself; anything else I tell you the pip command to run.",
+    "Without an AI model online (or a local Ollama model) I still run normal commands, but chat, writing, summaries and research need one.",
 ]
 
 # Internal sub-agents / specialized executors Flexie can delegate to.
@@ -83,6 +94,9 @@ MODE_MAP = {
 SYSTEM_MAP = {
     "Brain": "multi-provider AI core (Groq, OpenAI, DeepSeek, Gemini, Anthropic, Mistral, plus local Ollama fallback).",
     "Router & Orchestrator": "turns natural language into intents, plans multi-step goals, and guards execution.",
+    "Decision layer": "keyword router first; optionally the Laya model votes with it (FLEXIE_LAYA off/shadow/on) and an AI agent takes what neither is sure of. Risky disagreements ask you.",
+    "Feature registry": "plug-in features (calendar, scheduler, routines, monitors, notes, research, packages ...) that add commands without touching the router.",
+    "Security": "danger gate and approvals, injection scanning, SSRF guard, secret stripping, file policy, sandboxed commands, rate limits and an encrypted vault.",
     "Memory": "chat history, long-term facts, vector search and preference learning.",
     "Voice Interface": "speech input + TTS output, wake word control.",
     "Vision Engine": "screenshots, screen analysis, gesture hand tracking from the web UI.",
@@ -96,16 +110,16 @@ SYSTEM_MAP = {
 # TTS-safe concise phrasing for each section (spoken aloud).
 _CAPABILITY_SPEECH = (
     "I control your system, apps, browser, YouTube and music; I write and run code, "
-    "analyze projects, and can look at your screen when a vision model is available. I can download "
-    "images, open vision mode, and handle email, reminders, "
-    "alarms, weather, news, notes and memory, plus 30-plus tools like calculators, "
-    "QR codes, image generation, translation and dictionaries."
+    "analyze projects, and can look at your screen when a vision model is available. I handle email drafts, "
+    "reminders, alarms, your calendar, scheduled tasks, routines, website monitors, research with sources, "
+    "weather, news, notes and memory, 3D models you can print, plus 30-plus tools like calculators, QR codes, "
+    "translation and dictionaries. Ask 'do you have' or 'can you' with anything and I'll check my command list."
 )
 
 _LIMITATION_SPEECH = (
-    "I am desktop-only software: I need your mic, camera, and internet for most AI and "
+    "I run on your Windows PC: I need your mic, camera, and internet for most AI and "
     "email features, and I can't touch physical hardware or unlock password-protected "
-    "accounts. I filter unsafe words and require authorization for destructive power actions."
+    "accounts. Anything risky, like deleting, shutting down or sending, waits for your yes."
 )
 
 _SUB_AGENT_SPEECH = (

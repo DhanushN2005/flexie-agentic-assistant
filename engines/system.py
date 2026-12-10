@@ -138,6 +138,7 @@ class SystemCtrl:
     @staticmethod
     def power(action):
         table = {
+            "abort": ["shutdown", "/a"],
             "shutdown": ["shutdown", "/s", "/t", "10"],
             "restart": ["shutdown", "/r", "/t", "10"],
             "lock": ["rundll32.exe", "user32.dll,LockWorkStation"],

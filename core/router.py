@@ -86,6 +86,25 @@ TYPO_MAP = {
 NL_OVERRIDES = [
     # ── Bare stop-words are control words, never "close an app named <nothing>" ──
     (r"^(?:please\s+)?(?:stop|stop\s+it|stop\s+that|stop\s+talking|stop\s+speaking|be\s+quiet|shut\s+up|enough)[.!]?$", "conversational", 0.9),
+    # ── Questions about Flexie's memory are recall, never web research ("memory search for ...") ──
+    (r"\b(?:what|which|list|show|tell\s+me)\b.*\b(?:i\s+(?:have\s+)?(?:asked|told|wanted|said)|did\s+i\s+(?:ask|tell))\b"
+     r".*\b(?:remember|memori[sz]e|keep\s+in\s+mind)\b"
+     r"|\bwhat\s+(?:all\s+)?(?:do|did|have)\s+you\s+(?:remember(?:ed)?|stored|saved|memori[sz]ed)\b"
+     r"|^\s*(?:memory\s+search|search\s+(?:your|my)\s+memor(?:y|ies))\b"
+     r"|\b(?:list|show|tell\s+me|read)\s+(?:me\s+)?(?:all\s+)?(?:my|your|the)\s+(?:saved\s+)?memor(?:y|ies)\b"
+     r"|\bdo\s+you\s+(?:have|keep)\s+(?:any\s+)?memor(?:y|ies)\b",
+     "memory", 0.97),
+    # ── "do you have a calendar?", "are you able to ...", "how do you decide what to do": self-knowledge, not search ──
+    (r"^\s*(?:hey\s+|hi\s+)?(?:flexi(?:e|ee)?\W*\s*)?(?:so\s+)?(?:do\s+you\s+(?:have|support|know\s+how\s+to|offer)"
+     r"|are\s+you\s+able\s+to|is\s+there\s+(?:a|an|any)\s+(?:way|command|feature|option)\s+(?:to|for)"
+     r"|can\s+you\s+(?:also\s+|even\s+)?(?:do|handle|support|manage))\b(?!\s+(?:any|some)\s+(?:memor|time\b))",
+     "awareness", 0.96),
+    (r"\bhow\s+(?:do|does)\s+(?:you|flexie)\s+(?:decide|choose|pick|understand|know\s+what|work|process)\b"
+     r"|\bwhat\s+(?:model|ai|llm|brain)\s+are\s+you\s+using\b|\bis\s+laya\s+(?:on|off|running|enabled)\b",
+     "awareness", 0.96),
+    # ── "delete the file report.pdf", "remove my file notes.txt", "delete report.pdf" (the handler still confirms) ──
+    (r"^\s*(?:please\s+)?(?:delete|remove|erase|trash)\s+(?:the\s+|my\s+|this\s+)?(?:file|folder|directory)\s+\S", "file_delete", 0.95),
+    (r"^\s*(?:please\s+)?(?:delete|remove|erase|trash)\s+(?:the\s+|my\s+)?(?:file\s+)?[\w\-. ]{1,60}?\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|json|zip|rar|7z|png|jpe?g|gif|mp[34]|wav|py|js|html?|md|log)(?:\s+(?:file|from\s+.+))?\s*$", "file_delete", 0.95),
     # ── Screen capture / weather phrasing ──
     (r"\bsummari[sz]e\s+(?:what'?s\s+on\s+)?(?:my\s+|the\s+|this\s+)?(?:screen|display|desktop)\b", "vision_analyze", 0.98),
     (r"\b(?:take|capture|grab)\s+(?:a\s+)?(?:picture|photo|snapshot|pic)\s+of\s+(?:my\s+|the\s+)?(?:screen|desktop|display)\b", "vision_capture", 0.97),
@@ -100,7 +119,7 @@ NL_OVERRIDES = [
     (r"^(?:ok(?:ay)?[, ]+)?(?:that'?s |that is |that was |it'?s )?(?:wrong|a mistake|incorrect)(?: one)?[.!]?$", "undo", 0.9),
     # ── Screen requests: "check my screen", "open vision mode" ──
     (r"\b(?:check|look at|view|inspect|see)\s+(?:my\s+|the\s+)?(?:screen|display|desktop)\b", "vision_analyze", 0.97),
-    # ── "vision mode" = the hand-gesture orb UI (vision/): open, start, close, stop ──
+    # ── "vision mode" (the 3D orb page) was removed; the phrase still routes so Flexie can say so ──
     (r"\bvision\s+mode\b|\b(?:open|start|launch|run|enable|activate|turn on|switch to|close|stop|exit|quit|turn off|disable)\s+(?:the\s+)?(?:vision|orb)(?:\s+(?:mode|ui|app|interface))?\b", "vision_mode", 0.98),
     # ── Dismissals: "skip that", "never mind" are acknowledged instantly (no model call) ──
     (r"^(?:ok(?:ay)?\s+|no\s+|yeah\s+)?(?:skip(?:\s+(?:that|those|it|this))?|never\s*mind|forget\s+(?:it|that)|leave\s+it|ignore\s+(?:that|it|this))[.!]?$", "conversational", 0.9),
@@ -495,6 +514,26 @@ _TAB_OVERRIDE = (r"\b" + _TAB_VERBS + r"\b.*\b(?:" + _TAB_SCOPE + r")\b"
 assert "||" not in _TAB_OVERRIDE and not _TAB_OVERRIDE.endswith("|")   # an empty alternative matches EVERYTHING
 NL_OVERRIDES.insert(0, (_TAB_OVERRIDE, "browser_tab", 0.98))
 
+# Follow-ups about the conversation / previous results are answered from the conversation, not by a NEW web search or browser launch.
+for _pat in (
+    r"\bwhat\s+(?:did|have|do)\s+(?:you|u)\s+(?:get|got|find|found|see|learn|learned|searched?)\b",
+    r"\b(?:i|we)\s+(?:asked|told|said|wanted|meant)\b.*\b(?:but|why|what|not)\b",
+    r"\bwhat\s+we\s+(?:are\s+)?talk",
+    r"^\s*(?:in\s+)?which\s+(?:chrome|browser|tab|window)\b[?\s]*$",
+):
+    NL_OVERRIDES.insert(0, (_pat, "conversational", 0.9))
+# "what song is this / which song is playing / the song name you are playing now" asks about the player: never a search for the sentence.
+NL_OVERRIDES.insert(0, (r"^(?!.*\b(?:play|search|find|watch|download|open)\b)(?:\b(?:what|which)\b.*\b(?:song|music|track|video)\b.*\b(?:playing|is\s+this|this\s+is|now)\b|\bnow\s+playing\b|\bsong\s+name\b)", "youtube", 0.97))
+# "close u tube" / "close the youtube tab" closes the tab Flexie opened, not an app called "u tube"
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?close\s+(?:the\s+)?(?:(?:u\s*tube|you\s*tube|yt)(?:\s+tab)?|youtube\s+tab)\W*$", "youtube", 0.97))
+# "close the song / end the music" means stop it; "play in full screen" / "full screen" is a player control, not "play <something>"
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:close|kill|end|turn\s+off|switch\s+off|shut)\s+(?:down\s+)?(?:the\s+|this\s+|that\s+)?(?:song|music|video|track)\W*$", "youtube", 0.97))
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:(?:play|put|make|go|show)\s+(?:it\s+|this\s+|the\s+video\s+)?(?:i+n|on|to)\s+|go\s+)?full\s*screen\W*$|^\s*(?:play|put|make)\s+(?:it\s+)?(?:i+n|on)\s+full\s*screen\W*$", "youtube", 0.97))
+# "what u send / what did you send / what i sent" asks about SENT mail, not the inbox
+NL_OVERRIDES.insert(0, (r"\bwhat\s+(?:did\s+)?(?:you|u|i|we)\s+(?:send|sent)\b", "mail_sent", 0.95))
+# "remain me after 10 min ..." is a common speech/typing slip for "remind me"
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:remain|remaind|remine|remnd|remaid)\s+me\s+(?:in|after|at|to|about|on|tomorrow|tonight)\b", "remind_me", 0.92))
+
 # Questions about Flexie itself are answered from live state (core/self_model.py), never by the LLM.
 NL_OVERRIDES.insert(0, (SELF_QUESTION_REGEX, "awareness", 0.97))
 # Delegating coding to an external agent / opening web chat apps. These go FIRST so that
@@ -528,7 +567,7 @@ NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:open|go\s+to|visit|navigate\s+to|
 # ── Edge-case guards (found by probing tricky wording; see tests/test_edge_cases.py). Highest priority: inserted last. ──
 _DANGER_WORDS = r"(?:shut\s*down|shutdown|power\s*off|turn\s*off|restart|reboot|delete|erase|wipe|format|remove|uninstall|sleep|hibernate|log\s*off|sign\s*out)"
 # "can you shut down the pc" is a request for the computer, not for Flexie to quit
-NL_OVERRIDES.insert(0, (rf"^\s*(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:shut\s*down|power\s*off|turn\s*off|restart|reboot)\s+(?:the\s+|my\s+)?(?:pc|computer|laptop|system|machine)\b", "power", 0.97))
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:shut\s*down|power\s*off|turn\s*off|restart|reboot)\s+(?:the\s+|my\s+)?(?:pc|computer|laptop|system|machine)\b", "power", 0.97))
 # A bare verb with no object ("open", "delete", "send") is not a command: let the agent ask what is meant.
 NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:open|close|delete|remove|send|call|launch|search|find|text|email|message|forward|reply|rename|move|copy|install|uninstall|download)\s*[.!?]?\s*$", "conversational", 0.5))
 # Messaging "everyone" is a mass send: never a single quick command ("quit" inside it must not exit Flexie).
@@ -557,10 +596,41 @@ NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:run|e
                         r"(?:tests?|test\s+suite|pytest|npm\s+test|linter|lint)\b", "conversational", 0.5))
 NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:add|implement|include)\s+(?:a\s+|an\s+)?(?:\w+\s+){0,4}"
                         r"(?:to|in|into)\s+(?:my|the)\s+(?:\w+\s+){0,2}(?:website|app|project|page|code|site)\b", "conversational", 0.5))
-_NL_COMPILED = [(re.compile(p, re.IGNORECASE), i, c) for p, i, c in NL_OVERRIDES]
+# Health check of Flexie itself (core/doctor.py): "run diagnostics", "health check", "check yourself", "flexie doctor".
+NL_OVERRIDES.insert(0, (r"\b(?:run\s+(?:a\s+|the\s+|some\s+)?(?:diagnostics?|self[\s-]?(?:test|check)|health\s*check)|"
+                        r"(?:system\s+|self\s+)?health\s*check|check\s+(?:on\s+)?yourself|diagnose\s+yourself|"
+                        r"flexi(?:e)?\s+doctor|are\s+you\s+(?:working|running|functioning)\s+(?:properly|correctly|fine|ok(?:ay)?|right))\b",
+                        "doctor", 0.97))
+# Scheduled commands (core/scheduler.py): "schedule X every day at 8am", "list my schedules", "cancel schedule 2".
+# A meeting/reminder/appointment is not a scheduled command, so those keep their old routes.
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?schedule\s+"
+                        r"(?!.*\b(?:reminder|meeting|appointment|call\s+with|event|interview)\b)"
+                        r".+?\b(?:every|each|daily|hourly|weekly|monthly|tomorrow|tonight|today|at\s+\d|"
+                        r"in\s+\d+\s+(?:min|hour)|on\s+(?:mon|tue|wed|thu|fri|sat|sun)\w*\s+at\s+\d|cron\s)",
+                        "schedule", 0.96))
+NL_OVERRIDES.insert(0, (r"\b(?:list|show|read|tell\s+me|what\s+are)\s+(?:me\s+)?(?:all\s+)?(?:my\s+|the\s+)?"
+                        r"(?:schedules|scheduled\s+(?:tasks|commands))\b|\bwhat(?:'s|\s+is)\s+scheduled\b|"
+                        r"^\s*(?:please\s+)?(?:cancel|delete|remove|stop|clear|drop)\s+(?:the\s+|my\s+)?(?:all\s+(?:my\s+|the\s+)?)?"
+                        r"(?:schedules?|scheduled\s+(?:tasks?|commands?))\b", "schedule", 0.96))
+# Audit: "remind me to fix the project tomorrow" is a reminder, not a coding fix
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:remind(?:er)?\s+me|(?:set|add|create|make|schedule)\s+(?:me\s+)?(?:a\s+|an\s+)?reminder)\b", "remind_me", 0.98))
+# Live test: "what is 2x3" went to the AI; plain arithmetic belongs to the calculator
+NL_OVERRIDES.insert(0, (r"^\s*(?:what(?:'s|\s+is)\s+|calculate\s+|compute\s+)?(?:negative\s+|minus\s+|-)?\d+(?:\.\d+)?\s*(?:x|\*|/|\+|-|plus|minus|times|into|divided\s+by|multiplied\s+by)\s*(?:negative\s+|-)?\d+(?:\.\d+)?(?:\s*(?:x|\*|/|\+|-|plus|minus|times)\s*\d+(?:\.\d+)?)*\s*[?=.!]*\s*$", "calc", 0.97))   # the typo pass turns "remind" into "reminder"
+# Audit: "create a happy birthday message for mom" is writing text, not building a project
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+|can\s+you\s+)?(?:create|write|make|draft|compose)\s+(?:me\s+)?(?:a|an|some)\s+(?:\w+\s+){0,3}"
+                        r"(?:message|wish(?:es)?|poem|caption|greeting|card\s+text|toast|speech|status|bio)\b", "conversational", 0.9))
+_NL_COMPILED =[(re.compile(p, re.IGNORECASE), i, c) for p, i, c in NL_OVERRIDES]
 _TYPO_KEYS = list(TYPO_MAP.keys())
 _TYPO_MAXLEN = max(map(len, _TYPO_KEYS))
 
+
+
+def _hasw(text: str, words) -> bool:
+    """Whole-word (plural allowed) match: 'app' is not in 'appointment' or 'happy', 'py' is not in 'happy'."""
+    return any(re.search(r"\b" + re.escape(w) + r"s?\b", text) for w in words)
+
+
+_REMIND_LEAD = re.compile(r"^\s*(?:please\s+)?(?:remind\s+me|set\s+(?:a\s+)?reminder|take\s+a\s+note|note\s+that|add\s+(?:a\s+)?(?:note|to-?do))\b")
 
 class IntentRouter:
     """Enhanced Intent Routing Engine with strict priority hierarchy and advanced DOM automation."""
@@ -607,7 +677,7 @@ class IntentRouter:
             ("exit", [
                 "bye", "exit", "terminate", "quit", "shutdown flexie",
                 "shutdown assistant", "stop assistant", "go to sleep",
-                "close yourself", "deactivate", "goodbye", "bye flexie",
+                "close yourself", "deactivate", "goodbye", "bye flexie", "buy flexie", "by flexie", "buy flexi", "by flexi",
                 "see you later", "see ya", "catch you later", "i'm done",
                 "that's all", "we're done", "end session", "sign off",
                 "log off", "power down", "shut down", "close flexie"
@@ -1421,6 +1491,15 @@ class IntentRouter:
         # 0. TYPO CORRECTION: Fix common voice/typing errors
         cmd = " ".join(_correct_word(w) for w in cmd[:_MAX_ROUTE_CHARS].split())
 
+        # 0.05. ADD-ON FEATURES (core/features/*): their own phrasings win over the generic rules
+        try:
+            from core import feature_registry
+            hit = feature_registry.match(cmd)
+            if hit:
+                return hit
+        except Exception:  # noqa: BLE001
+            pass
+
         # 0.1. NATURAL LANGUAGE OVERRIDES: Regex patterns for conversational phrasing
         for pattern, intent, confidence in _NL_COMPILED:
             if pattern.search(cmd):
@@ -1442,12 +1521,14 @@ class IntentRouter:
             return "knowledge_search", 0.9
 
         # 1.45. SPECIAL CASE: JOB RESUME / RETRY / FIX BUILD
-        if any(x in cmd for x in ["resume", "retry", "continue", "fix", "recover"]) and any(y in cmd for y in ["app", "build", "project", "job", "task"]):
+        if _hasw(cmd, ["resume", "retry", "continue", "fix", "recover"]) and _hasw(cmd, ["app", "build", "project", "job", "task"]) \
+                and not _REMIND_LEAD.match(cmd):
             return "job_resume", 0.98
 
         # 1.5. SPECIAL CASE: WEB / SOFTWARE / APP DEVELOPMENT
-        if any(x in cmd for x in ["build", "create", "make", "generate", "code", "develop"]) and any(y in cmd for y in ["website", "app", "project", "portfolio", "calendar", "calender", "callender", "service"]):
-            if not any(z in cmd for z in ["interface", "page", "form", "component"]):
+        if _hasw(cmd, ["build", "create", "make", "generate", "code", "develop"]) and _hasw(cmd, ["website", "app", "project", "portfolio", "calendar", "calender", "callender", "service"]) \
+                and not _REMIND_LEAD.match(cmd):
+            if not _hasw(cmd, ["interface", "page", "form", "component"]):
                 return "dev_build", 0.96
 
         # 1.55. SPECIAL CASE: MATH
@@ -1455,8 +1536,8 @@ class IntentRouter:
             return "calc", 0.95
 
         # 2. SPECIAL CASE: FILE CREATION VS SEARCH
-        if any(x in cmd for x in ["create", "make", "pate", "paste", "write", "generate", "maek", "writ"]) and any(y in cmd for y in ["folder", "directory", "file system", "document", "code", "script", "py", "file", "flder", "fldr"]):
-            if any(x in cmd for x in ["folder", "directory", "file system", "flder", "fldr"]):
+        if _hasw(cmd, ["create", "make", "pate", "paste", "write", "generate", "maek", "writ"]) and _hasw(cmd, ["folder", "directory", "file system", "document", "code", "script", "py", "file", "flder", "fldr"]):
+            if _hasw(cmd, ["folder", "directory", "file system", "flder", "fldr"]):
                 return "file_op", 0.95
             return "file_save", 0.95
 

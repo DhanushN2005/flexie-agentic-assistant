@@ -494,7 +494,9 @@ def create_app(orch: Any = None) -> FastAPI:
         brain = getattr(orch, "brain", None) if payload.ai_draft else None
         if brain and eng._last_inbox:
             target = eng._last_inbox[0]
-            body = eng.ai_draft_reply(brain, target, payload.body)
+            body = eng.ai_draft_reply(brain, target, payload.body) or payload.body
+            if not body:
+                raise HTTPException(status_code=503, detail="The AI model did not answer; nothing was drafted.")
         else:
             body = payload.body
         _require_mail_approval(
@@ -511,6 +513,8 @@ def create_app(orch: Any = None) -> FastAPI:
         if not brain:
             raise HTTPException(status_code=503, detail="Brain not available.")
         composed = _email(orch).ai_compose(brain, payload.to, payload.topic)
+        if not composed:
+            raise HTTPException(status_code=503, detail="The AI model did not answer; nothing was composed.")
         return {"to": payload.to, **composed}
 
     @app.post("/api/flexie/mail/summarize", dependencies=[Depends(verify_token)])

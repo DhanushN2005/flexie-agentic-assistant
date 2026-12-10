@@ -7,7 +7,7 @@ A **zero-config, Windows-native autonomous AI agent** with 30+ free plugins, sel
 
 **LLM Chain (local-first):** Ollama when available → Groq (main model, then its sibling models on a rate limit) → OpenAI → DeepSeek → Mistral → Gemini (`gemini-flash-latest`, falling back to `gemini-3.8-flash`) → Anthropic → DuckDuckGo fallback. Streaming, VAD, desktop control, self-correction, and cheap-first cascade routing included. Set `FLEXIE_LOCAL_FIRST=0` to skip the local attempt. A failure message is **never** treated as an answer: it is not cached, not written into generated files and not parsed as data (`core/llm_failure.py`). Questions that include a screenshot go only to vision-capable providers.
 
-**Voice:** Edge neural TTS (Jarvis-style, `en-GB-RyanNeural` default) with offline SAPI fallback, natural sentence-batched speech, and markdown/emoji-free spoken prose.
+**Voice:** Edge neural TTS (`en-GB-RyanNeural` default) with offline SAPI fallback, natural sentence-batched speech, and markdown/emoji-free spoken prose.
 
 ---
 
@@ -134,7 +134,7 @@ It listens to voice (VAD) or keyboard (the PyQt6 floating-orb HUD; the web dashb
 flowchart TD
     subgraph IN["Input"]
         V["Voice (VAD + ASR)<br/>asleep until 'Flexie'"]
-        K["Keyboard / Qt HUD (floating orb)<br/>Ctrl+F spotlight, tray"]
+        K["Keyboard / Qt HUD (floating orb)<br/>Ctrl+Alt+F spotlight, tray"]
         API["REST API :8768<br/>Browser extension"]
         WS["Web dashboard (only on request)<br/>WebSocket bridge :8765"]
     end
@@ -263,13 +263,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    A["'open vision mode'"] --> B{"web bridge running?"}
-    B -->|no| C["ensure_web_bridge starts it<br/>(interface/launcher.py helper,<br/>web_ui_bridge.py, token injected)"]
-    B -->|yes| D
-    C --> D["open http://localhost:8766/#orb<br/>and send PANEL:orb to an open dashboard"]
-    D --> E["Orb tab: interface/static/orb.js<br/>driven by STATE / SAY messages"]
-    E --> F["press G: hand gestures on<br/>(MediaPipe loads lazily, camera asked then)"]
-    G["'close vision mode'"] --> H["PANEL:close hides the orb panel"]
+    A["'open vision mode'"] --> B["replies that the 3D orb page was removed<br/>and points to 'check my screen'"]
 
     I["'download 5 images of cats'"] --> J["DuckDuckGo image search<br/>or images on a page URL"]
     J --> K{"Public http(s) address?<br/>(redirects re-checked)"}
@@ -294,10 +288,10 @@ flowchart LR
 - `core/mcp_adapter.py` — MCP stdio client, tools default to *confirm* unless listed read-only
 - `core/specialists.py` — Lead/Coder/Researcher/System delegation with scoped tools
 - `core/jobs/` — autonomous build jobs
-- `interface/ui.py` — the desktop UI: PyQt6 floating-orb HUD (a 300x300 always-on-top orb), Ctrl+F spotlight popup, tray icon (Show Controls / Wake Flexie / Exit), API-keys dialog, approval popup. Started by `main.py` as its own process (`run_ui`)
+- `interface/ui.py` — the desktop UI: PyQt6 floating-orb HUD (a 300x300 always-on-top orb), Ctrl+Alt+F spotlight popup, tray icon (Show Controls / Wake Flexie / Exit), API-keys dialog, approval popup. Started by `main.py` as its own process (`run_ui`)
 - `interface/launcher.py` — helper for the web dashboard: `ensure_bridge` / `stop_bridge` / `open_dashboard` (used by `ensure_web_bridge` in `core/handlers/system.py`). It also contains an optional tray + global-hotkey `Launcher` class (default Ctrl+Alt+F, `FLEXIE_HOTKEY`) that `main.py` does **not** start, because the Qt HUD has its own
 - `interface/web_ui_bridge.py` + `interface/web_ui_v2.html` (default, Home + Settings) / `interface/web_ui.html` (classic, at `/classic`) + `interface/static/` — the web dashboard (opened on request), authenticated WebSocket bridge, safe `/static/<file>` route; `interface/api_server.py` — FastAPI REST + SSE at :8768
-- `interface/orb/` — source of the 3D orb, built into `interface/static/orb.js`; `core/settings_service.py` — API-key/model settings for the dashboard (masked hints only)
+- `core/settings_service.py` — API-key/model settings for the dashboard (masked hints only)
 - `utils/lazy.py`, `utils/path_jail.py`, `utils/name_index.py`, `utils/sqlite_util.py`, `utils/udp_auth.py` — lazy imports, file jail, bounded file-name index, shared WAL SQLite connection, signed UDP
 - `extension/` — Chrome/Edge Manifest V3 extension
 
@@ -323,8 +317,8 @@ flowchart LR
 | **Extension** | Chrome/Edge Manifest V3 sidebar, floating pill, context menus, page assist (endpoint allow-list, sender checks) |
 | **REST API** | FastAPI :8768, Bearer token, `/command`, `/health`, `/api/flexie/*`, SSE state stream, approvals by request id |
 | **Images** | "download 5 images of cats" (web search) or from a page URL — public http(s) only, size/type/decode checks, new folder under `Downloads\Flexie Images` |
-| **Desktop UI** | The PyQt6 HUD (`interface/ui.py`) starts with `python main.py`: a floating orb, a Ctrl+F spotlight popup, a tray icon, an API-keys dialog and an approval popup. The **web dashboard** at `http://localhost:8766/` (two modules: Home with live CPU/memory/disk/network, health, trends, activity and the assistant bar; Settings for API keys, routing, behaviour, modes and orb styles, applied live without a restart. The previous dashboard is at `/classic`) opens **only on request** ("open web ui", or the HUD's dashboard button) |
-| **Vision mode** | "open vision mode" opens the dashboard's Orb tab (`http://localhost:8766/#orb`): a 3D orb that follows the assistant's state, with optional hand gestures (off by default); "close vision mode" closes the panel |
+| **Desktop UI** | The PyQt6 HUD (`interface/ui.py`) starts with `python main.py`: a floating orb, a Ctrl+Alt+F spotlight popup, a tray icon, an API-keys dialog and an approval popup. The **web dashboard** at `http://localhost:8766/` (two modules: Home with live CPU/memory/disk/network, health, trends, activity and the assistant bar; Settings for API keys, routing, behaviour, modes and orb styles, applied live without a restart. The previous dashboard is at `/classic`) opens **only on request** ("open web ui", or the HUD's dashboard button) |
+| **Vision mode** | **Removed.** The 3D orb page (`#orb`) no longer exists; "open vision mode" now says so and points to "check my screen". The Qt floating orb and the dashboard are unchanged |
 | **Screen** | screenshot (says where it was saved), analyze/summarize screen through a vision model, OCR text fallback when no vision model answers |
 | **Model Hub** | Task-based provider choice, cheap-first cascade, `2.5s` provider request hedging (`HEDGE_DELAY`), circuit breaker with half-open recovery (Groq default `qwen/qwen3.8-27b`, fallback `openai/gpt-oss-120b` / `openai/gpt-oss-20b`) |
 | **Telemetry & Evals** | Every LLM call recorded (tokens, cost, latency, failures) in `data/telemetry.db`; traces in `data/traces.db`; `/api/flexie/usage`; live & head-to-head benchmarks via `evals/live_compete.py` and `tests/test_full_scope_eval.py` |
@@ -355,7 +349,7 @@ flowchart LR
   - `manager.py` — singleton `JobManager`, background worker thread, `EventBus` emission, job persistence (`JobStore`).
 - **E2E Test** (`tests/test_e2e_dev_assistant.py`) — full pipeline from "build a Flask todo API" to running server smoke-test.
 - **Specialist Agents** (`core/specialists.py`) — Dodaios-style multi-agent delegation:
-  - `Lead` (Jarvis) — goal decomposition, routing, final synthesis.
+  - `Lead` — goal decomposition, routing, final synthesis.
   - `Coder` — workspace files, terminal execution, tests, git.
   - `Researcher` — browser navigation, scraping, web search, summarization.
   - `System` — Windows desktop control, window management, volume, app ops.
@@ -376,7 +370,7 @@ flowchart LR
   - Floating "Ask Flexie" pill appears on text selection — explain, rewrite, debug.
   - Right-click context menus on any page, image, or code snippet.
   - Permission approval prompts before sensitive page actions.
-- **Vision mode / orb** — besides the Qt HUD's floating orb, the hand-gesture 3D orb is also a panel of the web dashboard (`interface/orb/` source, built into `interface/static/orb.js`; ported from the `vision/` Next.js app, which stays in the repo as a standalone demo and is no longer launched by Flexie). Say "open vision mode" (see *Vision mode* below).
+- **Vision mode / orb** — the web 3D hand-gesture orb page was removed (`interface/orb/` and `interface/static/orb*.js` deleted). The Qt HUD floating orb (10 styles) and the dashboard's own small orb remain. "open vision mode" replies that it was removed.
   - Hand tracking — pinch to spin, two hands to zoom. Off by default: the `G` key or the button turns it on, and only then does the page load MediaPipe (from `cdn.jsdelivr.net` and `storage.googleapis.com`) and ask for the camera.
   - The orb shares the dashboard's origin and authenticated WebSocket, so it shows live assistant state (`STATE:` / `SAY:` / `PANEL:` messages).
 
@@ -409,9 +403,9 @@ The system prompt also tells the model what Flexie is and not to claim actions i
 
 **Image download** (`engines/image_downloader.py`, `core/handlers/images.py`). "download 5 images of cats" searches (DuckDuckGo images, safe-search on) and saves up to 20 images into `Downloads\Flexie Images\<topic>-<time>\`; "download images from <page URL>" takes `<img>`/`og:image`/linked image files from that page. Only public http(s) addresses (redirects re-checked), at most 15 MB each, must declare an image type *and* decode as an image, duplicates skipped, files get fresh names. It cannot read the tab open in your own Chrome.
 
-**Vision mode** (`engines/vision_mode.py`, `core/handlers/vision_mode.py`, `interface/orb/`, `interface/static/orb*.js`). "open/start/launch vision mode" (or "start the orb") starts the web bridge if it is not running (`ensure_web_bridge`, delegating to the launcher), opens `http://localhost:8766/#orb` and sends `PANEL:orb` so an already-open dashboard switches to the Orb tab; "close/stop vision mode" sends `PANEL:close`. There is no Node.js step and no dev server: the orb is a committed bundle (`orb.js`, 595 KB; `orb-gestures.js` loads only when gestures are switched on). `engines/vision_mode.py` is only a check that the bundle files exist. The page's Content-Security-Policy allows `cdn.jsdelivr.net` (script) and `storage.googleapis.com` (connect), `'wasm-unsafe-eval'` and `worker-src blob:` solely for MediaPipe hand tracking.
+**Vision mode (removed).** The 3D orb page, its build folder and its bundles were deleted. `core/handlers/vision_mode.py` now only answers that vision mode was removed and suggests "check my screen"; the intent and phrase stay routed so the answer is clear.
 
-**Desktop UI: Qt HUD first, dashboard on request** (`interface/ui.py`, `interface/launcher.py`, `interface/web_ui.html`, `interface/static/panels.js`). `python main.py` starts the PyQt6 HUD (`interface/ui.py`) as its own process: the **floating orb**, a **Ctrl+F** spotlight popup, a tray icon (*Show Controls*, *Wake Flexie*, *Exit*), an API-keys dialog and an approval popup. Nothing opens a browser or starts the web bridge at launch. The dashboard comes up only when you ask: say "open web ui" (or press the HUD's dashboard button, or say "open vision mode"); `ensure_web_bridge` then starts the bridge (tracked, given the per-run token, stopped by `handle_exit` / `main.py` shutdown) and opens `http://localhost:8766/`. `interface/launcher.py` is a helper (bridge start/reuse/stop, `open_dashboard`); its optional tray + global-hotkey `Launcher` class (Ctrl+Alt+F, `FLEXIE_HOTKEY`) is **not** started by `main.py`. A replacement of the HUD by the dashboard plus that launcher was built and then reverted at the user's request. The dashboard kept the parts added during that work: an **approval modal** (`APPROVAL_REQUEST`; Approve sends `APPROVE:<id>`, Reject sends `REJECT:<id>`, Esc rejects), an **API keys and models dialog** (`GET_SETTINGS` / `SAVE_SETTINGS` over the authenticated WebSocket, handled by `core/settings_service.py`: key fields are write-only, the server answers with masked hints only, key values are never logged), a **mail badge**, a **quit notice** and the **Orb tab**.
+**Desktop UI: Qt HUD first, dashboard on request** (`interface/ui.py`, `interface/launcher.py`, `interface/web_ui.html`, `interface/static/panels.js`). `python main.py` starts the PyQt6 HUD (`interface/ui.py`) as its own process: the **floating orb**, a **Ctrl+Alt+F** spotlight popup, a tray icon (*Show Controls*, *Wake Flexie*, *Exit*), an API-keys dialog and an approval popup. Nothing opens a browser or starts the web bridge at launch. The dashboard comes up only when you ask: say "open web ui" (or press the HUD's dashboard button); `ensure_web_bridge` then starts the bridge (tracked, given the per-run token, stopped by `handle_exit` / `main.py` shutdown) and opens `http://localhost:8766/`. `interface/launcher.py` is a helper (bridge start/reuse/stop, `open_dashboard`); its optional tray + global-hotkey `Launcher` class (Ctrl+Alt+F, `FLEXIE_HOTKEY`) is **not** started by `main.py`. A replacement of the HUD by the dashboard plus that launcher was built and then reverted at the user's request. The dashboard kept the parts added during that work: an **approval modal** (`APPROVAL_REQUEST`; Approve sends `APPROVE:<id>`, Reject sends `REJECT:<id>`, Esc rejects), an **API keys and models dialog** (`GET_SETTINGS` / `SAVE_SETTINGS` over the authenticated WebSocket, handled by `core/settings_service.py`: key fields are write-only, the server answers with masked hints only, key values are never logged), a **mail badge**, and a **quit notice**.
 
 **Project builder.** A model failure message ("I've searched for you…") is never written into a source file: the generator retries with a pause, then fails that file clearly (resume later). A file that is empty or comments only is not written. The static-site verifier checks that every linked script/stylesheet exists, is not a stub and contains no failure text, so a job is no longer "done" with an empty `app.js`.
 
@@ -443,7 +437,7 @@ The system prompt also tells the model what Flexie is and not to claim actions i
 | **Gmail** | `check gmail`, `send email to test@gmail.com` | `gmail`/`comm` |
 | **Memory** | `remember my name is Dhanush`, `what do you remember` | `memory`/`memory_system` |
 | **Awareness / self** | `who are you`, `what model are you using`, `what did you just do`, `why did that fail`, `are you listening`, `what do you remember about me`, `what can't you do` | `awareness` |
-| **Vision mode** | `open vision mode`, `start the orb`, `close vision mode` | `vision_mode` |
+| **Vision mode (removed)** | `open vision mode`, `start the orb`, `close vision mode` (answer: it was removed) | `vision_mode` |
 | **Screen** | `check my screen`, `summarize my screen`, `analyze my screen`, `read my screen` | `vision_analyze` |
 | **Images** | `download 5 images of cats`, `download images from <url>` | `image_download` |
 | **Chrome** | `open chrome and search for cats`, `close the chrome that you opened` | `app_op` |
@@ -592,7 +586,7 @@ tell me binary search code and save to downloads  # single code_gen, not split
 | Weather/News/Wiki | OpenWeather, NewsAPI, Wikipedia | Yes |
 | Memory | Chroma PersistentClient, SQLite MemoryManager | Yes |
 | Automation | AutomationScheduler (daily/hourly/interval 60s poll) | Yes |
-| Vision | VisionEngine: screenshot (pyautogui), Gemini vision, Tesseract OCR fallback; orb panel in the dashboard (`interface/orb`, Three.js, MediaPipe on demand) | Yes |
+| Vision | VisionEngine: screenshot (pyautogui), Gemini vision, Tesseract OCR fallback | Yes |
 | UI | PyQt6 floating-orb HUD (`interface/ui.py`, signed UDP 9886), web dashboard on request (HTTP 8766) + WebSocket bridge (WS 8765, signed UDP 9888), assistant input on signed UDP 9887 | Yes (PyQt6 is GPL v3 / commercial: licence question open) |
 
 ---
@@ -744,7 +738,7 @@ Flexie delegates complex tasks to purpose-built agents (`core/specialists.py`):
 
 | Agent | Role | Authorized Tools |
 |---|---|---|
-| **Lead (Jarvis)** | Goal decomposition, routing, final synthesis | All tools (orchestrator) |
+| **Lead** | Goal decomposition, routing, final synthesis | All tools (orchestrator) |
 | **Coder** | Code generation, file writes, terminal, tests, git | `code_gen`, `terminal`, `file_*`, `git_*` |
 | **Researcher** | Web search, browser navigation, scraping, summarization | `browser_*`, `search`, `wiki`, `research` |
 | **System** | Desktop control, window snap, volume, app ops | `app_op`, `desktop_*`, `media`, `vision_*` |
@@ -876,7 +870,7 @@ Scheduler `engines/automation.py:54` checks every 60s, triggers `orch.cmd_queue.
 - **Mic** Persistent `sr.Microphone` context with `adjust_for_ambient_noise`, COM initialized on Windows; mic open and calibration run in a background thread.
 - **Wake word** After startup Flexie is *asleep* until it hears a wake word (`Config.WAKE_WORDS`: "flexie", "hey flexie", …). Speech without one is logged (`[WAKE] Ignored`) and, at most once a minute, answered with "I'm asleep. Say 'Flexie' first, then your command."
 - **Recognition** Google ASR first, then offline decoders (Vosk model and `ffmpeg` for Whisper must be installed for the offline path; without them a failed online pass simply fails).
-- **TTS (neural, default)** Edge neural voices via `edge-tts` → temp mp3 → pygame playback. Voice: `FLEXIE_VOICE` (default `en-GB-RyanNeural`, Jarvis-style British male). **Offline fallback**: Windows SAPI via PowerShell `System.Speech` (`_speak_sapi`). Mode switch: `FLEXIE_TTS_MODE=neural|sapi`.
+- **TTS (neural, default)** Edge neural voices via `edge-tts` → temp mp3 → pygame playback. Voice: `FLEXIE_VOICE` (default `en-GB-RyanNeural`, British male). **Offline fallback**: Windows SAPI via PowerShell `System.Speech` (`_speak_sapi`). Mode switch: `FLEXIE_TTS_MODE=neural|sapi`.
 - **Natural pacing** `prepare_speech_text()` strips markdown/emojis/symbols from spoken text (`&`→"and", `%`→"percent", bullets→pauses); `speak()` batches ~2 sentences per clip to avoid choppy per-sentence playback.
 - **TTS guard** long replies (>300 chars) truncate at the last **sentence boundary** with "I've posted the full text to your screen." — never mid-word.
 - **Streaming** `brain.ask_stream(stream=True)` yields chunks, `orchestrator.speak_stream` splits `(?<=[.!?])` sends `STREAM` over signed UDP `9888` → `web_ui_bridge` WS `8765`.
@@ -931,8 +925,8 @@ python interface/web_ui_bridge.py  # ws://localhost:8765
 # Or run REST/SSE API (for browser extension + external apps)
 python interface/api_server.py  # http://localhost:8768
 
-# 5b. Vision mode (optional): say "open vision mode"; it opens
-#     http://localhost:8766/#orb. No Node.js needed; press G there for hand gestures.
+# 5b. Vision mode was removed (the 3D orb page); "check my screen" still works.
+#     No Node.js is needed for anything in Flexie.
 
 # 6. Browser Extension (optional)
 #    chrome://extensions/ → Developer mode → Load unpacked → select extension/
@@ -1009,7 +1003,6 @@ flexie_v2/
 ├── interface/                   voice.py, ui.py (PyQt6 floating-orb HUD), launcher.py (bridge helper), web_ui_bridge.py + web_ui.html,
 │                                static/ (orb + panels bundles), orb/ (orb source + build), api_server.py
 ├── extension/                   Chrome/Edge Manifest V3 (background.js, sidebar, content.js, popup)
-├── vision/                      standalone Next.js orb demo (the orb in the dashboard was ported from it; not launched by Flexie)
 ├── flexie_web/                  standalone React/Vite client prototype (not used by Flexie)
 ├── context/                     compiler.py (memory → prompt), Chroma data
 ├── agents/ sandbox/ skills/ templates/   specialist agents, Docker executor, skill files, project templates (plugins/ is created by you, opt-in)
@@ -1087,7 +1080,7 @@ These tests use fakes: they do not exercise live models, voice, the extension, a
 **Next (Phase 8+):**
 - Plugin marketplace `capability_registry.py:23` — publish/install community tools
 - Mobile PWA `flexie_web/` — React PWA packaged for Android/iOS
-- Browser-test the dashboard (Orb tab, approval and API-keys dialogs) and exercise the Qt HUD's Ctrl+F hotkey and tray menu and the camera hand tracking on a real desktop
+- Browser-test the dashboard (approval and API-keys dialogs) and exercise the Qt HUD's Ctrl+Alt+F hotkey and tray menu and the camera hand tracking on a real desktop
 - Decide the PyQt6 (GPL v3 / commercial) licence question for an MIT project
 - Provider hedging (start a second provider if the first is slow) and a dedicated small routing model
 - Remove the unused LangGraph loop (`core/agent_loop.py`)
@@ -1104,7 +1097,7 @@ These tests use fakes: they do not exercise live models, voice, the extension, a
 - Needs mic permission; `pyaudio` optional but `SpeechRecognition` needs it.
 - Groq free-tier rate limits — Flexie tries Groq's sibling models, then the next provider; if every provider fails it says so (it does not invent an answer).
 - Only Gemini can look at images. If Gemini is overloaded or the key is missing, "describe my screen" falls back to reading the text on screen (needs Tesseract).
-- Not exercised in a real browser or by eye: the dashboard's Orb tab, approval and API-keys dialogs, the Qt HUD's Ctrl+F hotkey and tray menu, what the Qt floating orb looks like, and camera hand tracking. What was run live: `python main.py` shows a 300x300 Qt tool window and opens no browser or bridge until asked, "open web ui" brings the dashboard up in about 2 s, "exit" leaves no process or port open, and no Chromium is started at launch. Also run: the dashboard page and all static files over HTTP, the WebSocket authenticating from the dashboard origin with a command round-trip, the settings message (masked hints), and jsdom checks of the modals. Hand gestures also need internet access to `cdn.jsdelivr.net` and `storage.googleapis.com`.
+- Not exercised in a real browser or by eye: the dashboard's approval and API-keys dialogs, the Qt HUD's Ctrl+Alt+F hotkey and tray menu, what the Qt floating orb looks like, and camera hand tracking. What was run live: `python main.py` shows a 300x300 Qt tool window and opens no browser or bridge until asked, "open web ui" brings the dashboard up in about 2 s, "exit" leaves no process or port open, and no Chromium is started at launch. Also run: the dashboard page and all static files over HTTP, the WebSocket authenticating from the dashboard origin with a command round-trip, the settings message (masked hints), and jsdom checks of the modals. Hand gestures also need internet access to `cdn.jsdelivr.net` and `storage.googleapis.com`.
 - Speech recognition depends on Google ASR; without Vosk/ffmpeg there is no offline fallback, and misheard commands are a known weak point.
 - The first command after launch can wait a few seconds while the vector store and model clients finish starting in the background.
 - Nothing in this repository has been tested against live voice input, a real model session, the browser extension, a real IMAP server, Docker or MCP servers in an automated way; those paths are covered by fakes only.

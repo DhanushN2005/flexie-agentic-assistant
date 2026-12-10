@@ -26,6 +26,8 @@ from pathlib import Path
 from core.action_result import ActionResult
 from core.safety import SafetyGuard
 from core.tool_registry import PermissionLevel, ToolRegistry, ToolSchema, ToolSpec
+from core.security import file_policy as _file_policy
+from core.security import sandbox as _sandbox
 from utils.config import Config
 from utils.path_jail import (
     _is_secret_name,
@@ -43,12 +45,30 @@ _TEST_OUT_CHARS = 5000
 
 def _jailed(path: str) -> str:
     """Resolve a tool path for READING inside the project workspace (raises ValueError)."""
-    return resolve_protected(path, project_root(), "read")
+    real = resolve_protected(path, project_root(), "read")
+    _file_policy.check_read(real)  # always-denied secrets / credential stores (core/security/file_policy.py)
+    return real
 
 
 def _jailed_write(path: str) -> str:
     """Resolve a tool path for WRITING (raises ValueError for protected locations)."""
-    return resolve_protected(path, project_root(), "write")
+    real = resolve_protected(path, project_root(), "write")
+    _file_policy.check_write(real, [project_root()])  # vault, audit log, credential stores (file_policy)
+    return real
+
+
+def _run_untrusted(argv: list[str], *, cwd: str, timeout: float, max_output: int):
+    """Run a command the model chose in the subprocess sandbox (core/security/sandbox.py): Job Object caps, no API
+    keys in the environment, network soft-blocked, the whole tree killed on timeout. ``FLEXIE_SANDBOX=0`` falls
+    back to a plain subprocess run. Raises ``subprocess.TimeoutExpired`` on timeout, like ``subprocess.run``."""
+    if not _sandbox.enabled():
+        return subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=timeout, cwd=cwd,
+                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+    res = _sandbox.run_sandboxed(argv, cwd=cwd, root=cwd, timeout=timeout, allow_network=False,
+                                 max_output=max_output, source="agent")
+    if res.timed_out:
+        raise subprocess.TimeoutExpired(argv, timeout, output=res.stdout, stderr=res.stderr)
+    return res
 
 
 def _tail(text: str, limit: int) -> str:
@@ -723,10 +743,7 @@ def register_coding_tools(registry: ToolRegistry, orch) -> int:
                 if remaining <= 0:
                     return ActionResult.fail(message=f"Timeout after {timeout}s", intent="terminal.run",
                                              data={"output": _tail("\n".join(combined), _TERMINAL_OUT_CHARS)})
-                proc = subprocess.run(
-                    argv, shell=False, capture_output=True, text=True, timeout=remaining,
-                    cwd=root, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
-                )
+                proc = _run_untrusted(argv, cwd=root, timeout=remaining, max_output=_TERMINAL_OUT_CHARS * 4)
                 out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
                 out = out.strip()
                 if out:
@@ -778,8 +795,7 @@ def register_coding_tools(registry: ToolRegistry, orch) -> int:
             if not os.path.exists(real):
                 return ActionResult.fail(message=f"Test path not found: {path}", intent="test.run")
             cmd = [sys.executable, "-m", "pytest", real, "-v" if verbose else "-q"]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=root,
-                                  stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+            proc = _run_untrusted(cmd, cwd=root, timeout=60, max_output=_TEST_OUT_CHARS * 4)
             out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
             out = _tail(out.strip(), _TEST_OUT_CHARS)  # keep the TAIL: the summary line is last
             if proc.returncode == 0:
@@ -805,8 +821,8 @@ def register_coding_tools(registry: ToolRegistry, orch) -> int:
                     return ActionResult.fail(message=out[:2000], intent="python.exec", data={"output": out})
                 return ActionResult.ok(message="Python exec succeeded", intent="python.exec", data={"output": _tail(out, 4000)})
             else:
-                proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                                      timeout=timeout, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+                proc = _run_untrusted([sys.executable, "-c", code], cwd=project_root(), timeout=timeout,
+                                      max_output=8000)
                 out = (proc.stdout or "") + (proc.stderr or "")
                 if proc.returncode == 0:
                     return ActionResult.ok(message="Python exec succeeded", intent="python.exec", data={"output": _tail(out, 4000)})

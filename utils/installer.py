@@ -38,6 +38,11 @@ REQUIRED_PACKAGES = [
     "onnxruntime",
     "docker",
     "webrtcvad-wheels",
+    "pywin32",
+    "fastapi",
+    "uvicorn",
+    "httpx",
+    "cryptography",
 ]
 
 # Pip name -> import name. Only entries that differ from
@@ -56,6 +61,7 @@ IMPORT_NAMES = {
     "webrtcvad-wheels": "webrtcvad",
     "pygetwindow": "pygetwindow",
     "PyQt6": "PyQt6",
+    "pywin32": "win32api",
 }
 
 

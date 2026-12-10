@@ -48,7 +48,7 @@ def render() -> str:
     html, n = re.subn(r"<!-- Same policy as the classic dashboard.*?-->\s*<meta http-equiv=\"Content-Security-Policy\"[^>]*>", f'<meta http-equiv="Content-Security-Policy" content="{CSP}">', html, count=1, flags=re.S)
     if n != 1:
         raise SystemExit("build.py: could not find the Content-Security-Policy block")
-    html = _once(html, '<link rel="stylesheet" href="/static/panels.css">\n<link rel="stylesheet" href="/static/orb.css">\n', "")
+    html = _once(html, '<link rel="stylesheet" href="/static/panels.css">\n', "")
     html = _once(html, "<title>Flexie OS</title>", "<title>Flexie OS (demo)</title>\n" + EXTRA_HEAD)
     html = _once(html, "DEMO = /[?&]demo=1/.test(location.search);", "DEMO = true;   /* demo build: always sample data, never connects anywhere */")
     html = _once(html, "'/static/orb-thumb-'", "'static/orb-thumb-'")
@@ -61,7 +61,7 @@ def render() -> str:
     # a public demo must not carry the real owner's name: neutral sample identity and sample memory
     html = _once(html, '<i id="userI">DN</i><span id="userN">Dhanush N</span>', '<i id="userI">DU</i><span id="userN">Demo User</span>')
     html = _once(html, "text: 'Name is Dhanush'", "text: 'Name is Sam'")
-    html = _once(html, '<script src="/static/panels.js" defer></script>\n<script src="/static/orb-panel.js" defer></script>\n', '<script src="demo.js"></script>\n')
+    html = _once(html, '<script src="/static/panels.js" defer></script>\n','<script src="demo.js"></script>\n')
     return html
 
 

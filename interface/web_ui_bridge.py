@@ -188,7 +188,7 @@ def udp_listener():
     while True:
         try:
             data, _ = sock.recvfrom(65535)
-            msg = decode_ui_datagram(data)
+            msg = decode_ui_datagram(data, prefer_file=True)   # a bridge reused by a later run follows the new token
             if msg is None:
                 continue
             asyncio.run_coroutine_threadsafe(_broadcast(msg), _loop)
@@ -198,7 +198,7 @@ def udp_listener():
 
 async def _broadcast(msg: str):
     dead = set()
-    for ws in connected_clients:
+    for ws in list(connected_clients):
         try:
             await ws.send(msg)
         except Exception as _e:

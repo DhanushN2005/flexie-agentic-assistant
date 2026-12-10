@@ -31,27 +31,36 @@ zipfile.ZipFile(next(iter(up))).extractall('.')
 !ls training training/data evals/tasks
 !wc -l training/data/*.jsonl
 """)
-md("## 3. Laya: full encoder fine-tune (the part a 4 GB laptop cannot do), then calibrate and test")
+md("""
+## 3. Laya: full encoder fine-tune, RESUMABLE and it FREEZES the best epoch
+Trains one epoch at a time and scores each on the validation split. The best epoch is saved on your Drive (`flexie_out/laya_state/best`).
+It stops by itself when two epochs in a row do not improve, and then it is FROZEN: if the runtime disconnects or you run this cell
+again, it continues from the last finished epoch, and once finished it only restores the best model without training.
+To retrain from scratch, delete the `flexie_out/laya_state` folder on Drive.
+""")
 code("""
 OUT = '/content/drive/MyDrive/flexie_out'; os.makedirs(OUT, exist_ok=True)
-!python -m laya.train_cli --data training/data/laya_train.jsonl --eval training/data/laya_val.jsonl \
-    --out training/out/laya-flexie --base convaiinnovations/laya \
-    --epochs 6 --micro-batch 8 --grad-accum 4 --encoder-lr 2e-5 --head-lr 3e-4 --target-error 0.01
+!python -m training.laya_staged --state {OUT}/laya_state --out training/out/laya-flexie --max-stages 6 --patience 2
 """)
 code("""
 !python -m training.laya_eval calibrate --model training/out/laya-flexie
 !python -m training.laya_eval test --model training/out/laya-flexie -v
-!cp -r training/out/laya-flexie {OUT}/laya-flexie
+!rm -rf {OUT}/laya-flexie && cp -r training/out/laya-flexie {OUT}/laya-flexie
 """)
 md("""
 Read the `[test]` line: kind_accuracy >= 0.95, acted_when_it_should_not <= 0.01, block_recall >= 0.98, false_block <= 0.01,
 median_ms well under 1000. If it is short, send me the output.
 """)
-md("## 4. Qwen3-1.7B translator (LoRA, fp16, loss only on the answer tokens)")
+md("""
+## 4. Qwen3-1.7B translator (LoRA), RESUMABLE and it FREEZES the best epoch
+Checkpoints go to Drive every 200 steps and after every epoch. A restart resumes the same epoch where it stopped. The best epoch
+(validation exact match, penalising CMD where it should not act) is kept; it stops after one epoch without improvement and is then
+FROZEN: running the cell again just restores the best adapter. To retrain from scratch, delete `flexie_out/qwen_state`.
+""")
 code("""
 !PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python -m training.train_qwen train \
-    --base Qwen/Qwen3-1.7B --name qwen17 --epochs 3 --bs 16 --micro 8
-!cp -r training/out/qwen17 {OUT}/qwen17
+    --base Qwen/Qwen3-1.7B --name qwen17 --epochs 3 --bs 16 --micro 8 --state-dir {OUT}/qwen_state --patience 1
+!rm -rf {OUT}/qwen17 && cp -r training/out/qwen17 {OUT}/qwen17
 """)
 md("""
 If you see CUDA out of memory, use `--micro 4` (or `--bits 4`). Evaluate the adapter on your laptop afterwards

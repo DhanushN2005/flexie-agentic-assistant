@@ -1,0 +1,1 @@
+{"scope": "be3b470e", "text": "Mixing naive and timezone-aware datetime objects causes TypeError during comparisons; always ensure consistent timezone awareness when working with datetime objects."}

@@ -99,29 +99,59 @@ def handle_exit(orch):
         stop_bridge()
     except Exception as e:
         logging.debug("[handle_exit] bridge stop failed: %s: %s", type(e).__name__, e)
+    try:
+        from core.handlers.mobile import stop_gateway        # the LAN gateway must not outlive Flexie
+        stop_gateway()
+    except Exception as e:
+        logging.debug("[handle_exit] bridge stop failed: %s: %s", type(e).__name__, e)
     time.sleep(0.5)
     os._exit(0)
 
 
+_POWER_CANCEL = re.compile(r"\b(?:cancel|abort|stop|don'?t|do\s+not|undo)\b.*\b(?:shut\s*down|restart|reboot|power|turn\s+off)\b"
+                           r"|\b(?:shut\s*down|restart|reboot)\b.*\b(?:cancel|abort)\b")
+_POWER_ACTIONS = (
+    ("restart", re.compile(r"\b(?:restart|reboot)\b")),
+    ("shutdown", re.compile(r"\b(?:shut\s*down|power\s*off|turn(?:ing)?\s+(?:(?:off\s+)?(?:my|the|this)?\s*(?:pc|computer|laptop|device|system|machine)\s*off?|off\s+(?:my|the|this)?\s*(?:pc|computer|laptop|device|system|machine))|turn\s+of+\s+(?:my\s+)?device|device\s+off)\b")),
+    ("lock", re.compile(r"\block\b")),
+    ("sleep", re.compile(r"\b(?:sleep|hibernate|suspend)\b")),
+)
+
+
+def power_action(c: str) -> str | None:
+    """Map what the user said to one power action: cancel, restart, shutdown, lock, sleep, or None."""
+    t = (c or "").lower()
+    if _POWER_CANCEL.search(t):
+        return "cancel"
+    for name, rx in _POWER_ACTIONS:
+        if rx.search(t):
+            return name
+    return None
+
+
 def handle_power(orch, c):
-    # High-Level Security for Power Actions
-    destructive_triggers = [
-        "shutdown", "restart", "turn off", "power off", "device off",
-        "turn my device off", "turn pc off", "turn off pc",
-        "turn of device", "turn device of", "turn my device of"
-    ]
-    if any(x in c for x in destructive_triggers):
+    action = power_action(c)
+    if action == "cancel":                       # "cancel shutdown" must never shut down
+        SystemCtrl.power("abort")
+        orch.speak("Cancelled any pending shutdown or restart.")
+        return True
+    if action is None:
+        orch.speak("I'm not sure which power action you mean. Say shut down, restart, lock or sleep.")
+        return True
+    if action in ("shutdown", "restart"):        # High-Level Security for Power Actions
         orch.speak("Security protocol active. Please provide the authorization code to proceed with system power action.")
         auth = orch.voice.listen(timeout=5)
         if auth and "code red" in auth.lower():
             orch.speak("Authorization confirmed. Initiating power command.")
-            SystemCtrl.power(c)
+            SystemCtrl.power(action)
+            orch.speak(f"The computer will {'restart' if action == 'restart' else 'shut down'} in 10 seconds. "
+                       "Say 'cancel shutdown' to stop it.")
         else:
             orch.speak("Authorization failed. Power command aborted.")
-    else:
-        # Lower risk commands like 'lock' or 'sleep'
-        orch.speak("Executing system power command.")
-        SystemCtrl.power(c)
+        return True
+    # Lower risk commands like 'lock' or 'sleep'
+    orch.speak("Executing system power command.")
+    SystemCtrl.power(action)
     return True
 
 
@@ -539,48 +569,12 @@ def handle_comm(orch, c):
             orch.speak("Opening WhatsApp Web.")
             orch.files.open_item("whatsapp")
     elif any(x in c for x in ["reply to email", "reply to mail", "reply email", "reply mail", "reply to last email"]):
-        # Extract reply body if provided inline: e.g. "reply to email saying thank you"
-        saying_match = re.search(r"(?:saying|that|with)\s+(.+)", c)
-        inline_body = saying_match.group(1).strip() if saying_match else None
-
-        # Fetch latest email to determine sender
-        detailed = orch.email.get_unread_emails_detailed(count=1)
-        sender = None
-        subject = None
-        if detailed and "error" not in detailed[0]:
-            sender = detailed[0].get("from")
-            subject = detailed[0].get("subject")
-
-        to_addr = sender or "recipient"
-        if not inline_body:
-            orch.speak(f"Replying to {to_addr}. What should the reply say?")
-            inline_body = orch.voice.listen(timeout=10)
-
-        if inline_body and inline_body != "[error_offline]" and inline_body.strip():
-            res = orch.email.reply_email(to_addr, inline_body, subject=subject)
-            orch.speak(res)
-        else:
-            orch.speak("Reply cancelled.")
-        return True
+        # Never send straight away: the mail handler stages a draft that only "send it" sends.
+        from core.handlers.mail import handle_mail_reply
+        return handle_mail_reply(orch, c)
     elif any(x in c for x in ["send mail", "send email"]):
-        to_match = re.search(r"to\s+([^\s]+@[^\s]+)", c)
-        if to_match:
-            to_addr = to_match.group(1)
-            orch.speak(f"Composing email to {to_addr}. What should I write?")
-            body = orch.voice.listen(timeout=10)
-            if body and body != "[error_offline]" and body.strip():
-                orch.speak(orch.email.send_email(to_addr, "Message from Flexie", body))
-            else:
-                orch.speak("Cancelled email composition.")
-        else:
-            orch.speak("Who should I send the email to? Please say the email address.")
-            to_addr = orch.voice.listen(timeout=8)
-            if to_addr and "@" in to_addr:
-                orch.speak("What should the email say?")
-                body = orch.voice.listen(timeout=10)
-                if body:
-                    orch.speak(orch.email.send_email(to_addr.strip(), "Message from Flexie", body))
-        return True
+        from core.handlers.mail import handle_mail_send
+        return handle_mail_send(orch, c)
     elif "email" in c or "mail" in c:
         # Check inbox via EmailEngine first
         try:

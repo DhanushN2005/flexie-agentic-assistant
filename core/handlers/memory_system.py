@@ -2,8 +2,52 @@ import os
 import re
 
 
+_RECALL_Q = re.compile(
+    r"\b(?:what|which|list|show|tell\s+me|read\s+(?:me\s+)?(?:out\s+)?)\b.*\b(?:i\s+(?:have\s+)?(?:asked|told|wanted|"
+    r"said)|did\s+i\s+(?:ask|tell))\b.*\b(?:remember|memori[sz]e|keep\s+in\s+mind|save|note)\b"
+    r"|\bwhat\s+(?:all\s+)?(?:do|did|have)\s+you\s+(?:remember(?:ed)?|know|stored|saved|memori[sz]ed)\b"
+    r"|\b(?:memory\s+search|search\s+(?:your|my)\s+memor(?:y|ies))\b"
+    r"|\b(?:list|show|tell\s+me|read)\s+(?:me\s+)?(?:all\s+)?(?:my|your|the)\s+(?:saved\s+)?memor(?:y|ies)\b",
+    re.I)
+
+
+def _recall_all(orch, full: bool = False) -> str:
+    """Every stored fact/preference, deduplicated. ``full`` lifts the short spoken cap."""
+    facts: list[str] = []
+    mm = getattr(orch, "memory_manager", None)
+    if mm:
+        try:
+            from core.memory_manager import MemoryCategory
+            for e in mm.get_by_category(MemoryCategory.PREFERENCES) + mm.get_by_category(MemoryCategory.FACTS):
+                facts.append(f"{e.key}: {e.value}")
+        except Exception:  # noqa: BLE001
+            pass
+    if not facts and getattr(orch, "awareness", None):
+        try:
+            facts = list(orch.awareness.recall_facts(limit=50))
+        except Exception:  # noqa: BLE001
+            pass
+    if not facts and getattr(orch, "memory", None) is not None and hasattr(orch.memory, "all_facts"):
+        try:
+            facts = [f"{k}: {v}" for k, v, _ in orch.memory.all_facts()]
+        except Exception:  # noqa: BLE001
+            pass
+    seen, uniq = set(), []
+    for f in facts:
+        k = re.sub(r"\s+", " ", str(f).lower()).strip()
+        if k and k not in seen:
+            seen.add(k)
+            uniq.append(str(f))
+    if not uniq:
+        return "You haven't asked me to remember anything yet. Say 'remember that ...' and I'll keep it."
+    shown = uniq if full else uniq[:10]
+    more = "" if len(shown) == len(uniq) else f"\n…and {len(uniq) - len(shown)} more. Say 'tell me everything you remember'."
+    return (f"You've asked me to remember {len(uniq)} thing{'s' if len(uniq) != 1 else ''}:\n"
+            + "\n".join(f"• {f}" for f in shown) + more)
+
+
 def handle_memory_system(orch, c):
-    """Unified natural-language memory interface (Ari & Monaw style)."""
+    """Unified natural-language memory interface."""
     orch.send_to_ui("STATE", "PROCESSING")
     cmd = c.lower().strip()
     cmd = re.sub(r"^(flexi|flexie|hey flexie|ok flexie)\b", "", cmd).strip()
@@ -24,6 +68,10 @@ def handle_memory_system(orch, c):
                 response = f"I couldn't fully forget '{target}' — some memory stores failed."
             else:
                 response = f"I couldn't find any memory matching '{target}'."
+
+    # 2a. Questions about memory ("what did I ask you to remember") are recall, not a new fact to store.
+    elif _RECALL_Q.search(cmd):
+        response = _recall_all(orch, full=bool(re.search(r"\b(?:fully|full|all|everything|every|complete)\b", cmd)))
 
     # 2. Explicit Remember / Take Note commands
     elif any(w in cmd for w in [

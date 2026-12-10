@@ -55,10 +55,27 @@ def _brain(orch):
     return getattr(orch, "brain", None)
 
 
+_ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+             "ninth": 9, "tenth": 10}
+
+
 def _extract_number(text: str) -> int | None:
-    """Extract the first integer from a string (for 'read email 2')."""
-    m = re.search(r"\b(\d+)\b", text)
-    return int(m.group(1)) if m else None
+    """The email's position, only when the words point at an email ('read email 2', 'the 2nd mail', 'number 3').
+
+    A number inside the message itself ('reply saying I'll be there in 10 minutes') is never an index.
+    """
+    t = (text or "").lower()
+    m = (re.search(r"\b(?:e-?mail|mail|message|number|no\.?|#)\s*(\d+)\b", t)
+         or re.search(r"\b(\d+)(?:st|nd|rd|th)?\s+(?:e-?mail|mail|message|one)\b", t))
+    if m:
+        return int(m.group(1))
+    m = re.search(r"\b(" + "|".join(_ORDINALS) + r")\s+(?:e-?mail|mail|message|one)\b", t)
+    if m:
+        return _ORDINALS[m.group(1)]
+    if len(t.split()) <= 3:                       # "read 2", "open 3"
+        m = re.search(r"\b(\d+)\b", t)
+        return int(m.group(1)) if m else None
+    return None
 
 
 def _extract_email_address(text: str) -> str:
@@ -81,7 +98,7 @@ def _spoken_address(addr: str) -> str:
     return addr.replace("@", " at ").replace(".", " dot ")
 
 
-DRAFT_TTL_SECONDS = 180.0
+DRAFT_TTL_SECONDS = 600.0      # it only ever sends on an explicit 'send it'; 3 minutes was too short for a real pause
 
 
 def _stage_draft(orch, kind: str, to_addr: str, subject: str, body: str, **extra) -> bool:
@@ -97,10 +114,21 @@ def _stage_draft(orch, kind: str, to_addr: str, subject: str, body: str, **extra
     return True
 
 
-_FILLER = r"(?:please\s+|ok(?:ay)?\s+|yes\s+|yeah\s+|confirm\s+|and\s+|then\s+)*"
+_FILLER = r"(?:please\s+|ok(?:ay)?\s+|yes\s+|yeah\s+|confirm\s+|and\s+|then\s+|go\s+ahead\s+and\s+|just\s+|now\s+)*"
 _SEND_RE = re.compile(
-    r"^" + _FILLER + r"(?:send(?:\s+(?:it|this|that|the\s+(?:mail|email|message)|mail|email|message))?(?:\s+now)?"
+    r"^" + _FILLER + r"(?:send(?:\s+(?:it|this|that|the\s+(?:mail|email|message)|mail|email|message))?(?:\s+now)?(?:\s+please)?"
     r"|yes|yeah|yep|go\s+ahead|do\s+it|confirm|approve)\s*[.!]?$", re.I)
+_EXPLICIT_SEND_RE = re.compile(r"\bsend\b", re.I)
+
+
+def _newer_question_open(orch, d: dict) -> bool:
+    """Another question was asked after the draft (coding run, agent question): a bare 'yes' belongs to that one."""
+    since = float(d.get("since", 0.0))
+    for name in ("_coding_agent_pending", "agent_pending"):
+        other = getattr(orch, name, None)
+        if isinstance(other, dict) and float(other.get("since", 0.0)) > since:
+            return True
+    return False
 _CANCEL_RE = re.compile(
     r"^(?:please\s+)?(?:cancel(?:\s+(?:it|that|the\s+(?:mail|email|draft)))?|discard(?:\s+(?:it|the\s+draft))?"
     r"|don'?t\s+send(?:\s+it)?|no|nope|never\s*mind|forget\s+it|abort|delete\s+(?:it|the\s+draft))\s*[.!]?$", re.I)
@@ -132,6 +160,11 @@ def _send_staged(orch, d: dict) -> bool:
         result = eng.forward_email(d["email_id"], d["to"], d.get("body", ""))
     else:
         result = eng.send_email(to=d["to"], subject=d["subject"], body=d["body"])
+    failed = (not isinstance(result, str)) or result.lower().startswith(("failed", "error", "could not", "email credentials"))
+    if failed:
+        orch.speak(f"{result or 'The email could not be sent.'} I kept the draft: say send it to try again, or cancel.")
+        d["since"] = time.monotonic()
+        return True
     orch.mail_draft = None
     orch.speak(result)
     orch.send_to_ui("MAIL_SENT", {"to": d["to"], "subject": d["subject"], "body": d["body"]})
@@ -148,6 +181,8 @@ def handle_pending_mail_reply(orch, command: str):
         return None
     try:
         if _SEND_RE.match(text):
+            if not _EXPLICIT_SEND_RE.search(text) and _newer_question_open(orch, d):
+                return None                        # "yes" answers the newer question, not the draft
             _send_staged(orch, d)
             return "executed"
         if _CANCEL_RE.match(text):
@@ -181,8 +216,13 @@ def handle_pending_mail_reply(orch, command: str):
 
 def handle_mail_send_pending(orch, c: str) -> bool:
     """"send it" / "send the mail" arrived with no draft staged: say so instead of improvising a plan."""
-    if _live_draft(orch) is not None:
-        return handle_pending_mail_reply(orch, c) is not None
+    d = _live_draft(orch)
+    if d is not None:
+        if handle_pending_mail_reply(orch, c) is not None:
+            return True
+        # A draft is waiting but the wording was not a clear "send it": never fail silently and never guess. Ask.
+        orch.speak(f"I have a draft to {_spoken_address(d['to'])}. Say 'send it' to send it, or 'cancel' to discard it.")
+        return True
     orch.speak("There is no email waiting to be sent. Say send email to an address about a topic, and I will draft it first.")
     return True
 
@@ -274,7 +314,7 @@ def handle_mail_read(orch, c: str) -> bool:
 
     idx = _extract_number(c)
     # "open that mail" / "open it" → read the most recent email in the last inbox
-    if not idx and any(w in c for w in ("that", "it", "this")) and getattr(eng, "_last_inbox", None):
+    if not idx and re.search(r"\b(?:that|it|this)\b", c) and getattr(eng, "_last_inbox", None):
         idx = 1
     if not idx and any(w in c for w in ("last", "latest", "recent", "newest")):
         recent = eng.get_all_emails(count=1)
@@ -342,6 +382,9 @@ def handle_mail_send(orch, c: str) -> bool:
     if brain and topic:
         orch.speak(f"Composing an AI-drafted email to {to_addr} about: {topic}…")
         composed = eng.ai_compose(brain, to_addr, topic)
+        if not composed:
+            orch.speak("I couldn't write that email right now because the AI model didn't answer. Nothing was drafted or sent.")
+            return True
         subject = composed.get("subject") or f"Re: {topic}"
         body = composed.get("body", topic)
     elif topic:
@@ -377,6 +420,11 @@ def handle_mail_reply(orch, c: str) -> bool:
     if brain:
         orch.speak(f"Drafting AI reply to {target['from']}…")
         body = eng.ai_draft_reply(brain, target, instruction)
+        if not body:
+            if not instruction:
+                orch.speak("I couldn't write that reply right now because the AI model didn't answer. Nothing was sent.")
+                return True
+            body = instruction                     # the user's own words still make a usable reply
     else:
         body = instruction or "Thanks for your email."
 
@@ -486,7 +534,7 @@ def handle_mail_draft(orch, c: str) -> bool:
     topic = topic_match.group(1).strip() if topic_match else "Draft"
 
     if brain and to_addr and topic:
-        composed = eng.ai_compose(brain, to_addr, topic)
+        composed = eng.ai_compose(brain, to_addr, topic) or {"subject": f"Re: {topic}", "body": topic}
         result = eng.save_draft(to_addr, composed.get("subject", topic), composed.get("body", ""))
     elif to_addr:
         result = eng.save_draft(to_addr, f"Re: {topic}", topic)
@@ -625,6 +673,9 @@ def handle_mail_compose(orch, c: str) -> bool:
 
     if brain:
         composed = eng.ai_compose(brain, to_addr or "?", topic)
+        if not composed:
+            orch.speak("I couldn't write that email right now because the AI model didn't answer. Nothing was drafted.")
+            return True
         orch.speak(
             f"Composed email. Subject: {composed['subject']}. "
             f"Body preview: {composed['body'][:120]}… "

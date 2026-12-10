@@ -299,7 +299,6 @@ class Launcher:
     def _show_menu(self, win32gui, win32con) -> None:
         menu = win32gui.CreatePopupMenu()
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN, "Open Flexie")
-        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_ORB, "Open Orb (vision mode)")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_WAKE, "Wake Flexie")
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_QUIT, "Quit")
@@ -336,8 +335,6 @@ class Launcher:
             cmd = wparam & 0xFFFF
             if cmd == ID_OPEN:
                 open_dashboard()
-            elif cmd == ID_ORB:
-                open_dashboard(ORB_URL)
             elif cmd == ID_WAKE:
                 send_to_assistant("wake up")
             elif cmd == ID_QUIT:

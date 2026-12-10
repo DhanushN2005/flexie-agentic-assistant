@@ -8,11 +8,11 @@ flowchart LR
         API["REST + SSE API (uvicorn thread)<br/>127.0.0.1:8768"]
         UDPIN["UDP receive loop<br/>127.0.0.1:9887 (signed)"]
         BRAIN["Brain + providers"]
-        LAUNCH["Launcher helper (interface/launcher.py)<br/>ensure_bridge / stop_bridge / open_dashboard<br/>(called by 'open web ui' and 'open vision mode')"]
+        LAUNCH["Launcher helper (interface/launcher.py)<br/>ensure_bridge / stop_bridge / open_dashboard<br/>(called by 'open web ui')"]
     end
 
     subgraph PQ["Process 2: interface/ui.py (PyQt6 HUD, started by main.py)"]
-        QT["Floating orb (300x300 always-on-top),<br/>Ctrl+F spotlight, tray icon,<br/>API-keys dialog, approval popup<br/>UDP receive :9886 (signed)"]
+        QT["Floating orb (300x300 always-on-top),<br/>Ctrl+Alt+F spotlight, tray icon,<br/>API-keys dialog, approval popup<br/>UDP receive :9886 (signed)"]
     end
 
     subgraph P2["Process 3 (started only on request): interface/web_ui_bridge.py"]
@@ -22,7 +22,7 @@ flowchart LR
 
     subgraph EXT["Browser"]
         EXTN["Flexie extension<br/>(Manifest V3)"]
-        DASH["Dashboard page localhost:8766<br/>chat, metrics, Orb tab, approval and API-keys dialogs"]
+        DASH["Dashboard page localhost:8766<br/>chat, metrics, approval and API-keys dialogs"]
     end
 
     VOICE --> ORCH
@@ -40,7 +40,6 @@ flowchart LR
     LAUNCH -. "starts / reuses / stops the bridge" .-> P2
     LAUNCH -. "open web ui: opens the page" .-> DASH
     QT -. "dashboard button starts the bridge and opens the page" .-> P2
-    ORCH -. "open vision mode: PANEL:orb, PANEL:close" .-> DASH
 ```
 
 ```mermaid
@@ -87,7 +86,7 @@ sequenceDiagram
     M->>I: install_missing()
     M->>M: check_single_instance()
     M->>M: create FLEXIE_UDP_TOKEN, publish to .flexie_udp_token, reset UI port list
-    M->>UI: run_ui(): subprocess interface/ui.py (floating orb, Ctrl+F spotlight, tray)
+    M->>UI: run_ui(): subprocess interface/ui.py (floating orb, Ctrl+Alt+F spotlight, tray)
     M->>O: FlexieOrchestrator()
     O->>O: memory, router, engines, tool registry, specialists, MCP manager, self model
     O-->>B: providers built in a background thread
@@ -96,7 +95,7 @@ sequenceDiagram
     M->>M: wrap handle_command with FlexieController.execute
     M->>O: run()
     O->>O: start worker threads, speak "systems are live", enter the listen loop
-    Note over M,O: no browser and no web bridge at launch: the bridge starts only on request (open web ui, open vision mode, the HUD dashboard button) through ensure_web_bridge
+    Note over M,O: no browser and no web bridge at launch: the bridge starts only on request (open web ui, the HUD dashboard button) through ensure_web_bridge
     Note over M,O: on exit: stop the Qt HUD process and the web bridge (handle_exit also stops it, because os._exit skips atexit), kill our own Playwright/Chrome children, cleanup each step in isolation
 ```
 
@@ -382,12 +381,7 @@ flowchart TD
     I3 -->|yes| I5["size cap, image content type, decodes as an image, no duplicates"]
     I5 --> I6["Downloads/Flexie Images/topic-time/"]
 
-    V1["'open vision mode'"] --> V2{"web bridge running?"}
-    V2 -->|no| V3["ensure_web_bridge starts it (token injected)"]
-    V2 -->|yes| V4
-    V3 --> V4["open http://localhost:8766/#orb<br/>and send PANEL:orb to an open dashboard"]
-    V4 --> V5["Orb tab shows interface/static/orb.js<br/>driven by STATE / SAY; G turns gestures on (MediaPipe loads then)"]
-    V6["'close vision mode'"] --> V7["PANEL:close hides the orb panel"]
+    V1["'open vision mode'"] --> V2["replies that the 3D orb page was removed<br/>and points to 'check my screen'"]
 ```
 
 ### 2.14 Tests, evals and CI
@@ -467,23 +461,15 @@ flowchart LR
     BG -- "DOM_* tasks" --> CS
 ```
 
-### 4.2 Web UI, orb and standalone web projects
+### 4.2 Web UI and standalone web projects
 
 ```mermaid
 flowchart TB
     subgraph UI["interface/ — the web dashboard served by the bridge (opened on request)"]
         W0["web_ui.html<br/>dashboard page: chat, metrics, modes, toasts"]
         W1["static/panels.js + panels.css<br/>approval modal, API-keys dialog, mail badge, quit notice"]
-        W2["static/orb-panel.js + orb.css<br/>Orb tab, #orb address, PANEL messages"]
-        W3["static/orb.js<br/>Three.js scene, window.FlexieOrb"]
-        W4["static/orb-gestures.js<br/>MediaPipe hand tracking, loaded only when gestures are on"]
         W0 --> W1
-        W0 --> W2
-        W2 --> W3
-        W2 -.-> W4
     end
-    SRC["interface/orb/ (src + build.mjs, esbuild)<br/>output is committed, no Node needed to run"] --> W3
-    SRC --> W4
     BR["web_ui_bridge.py<br/>page + /static (flat files, known extensions), WebSocket :8765"] --> UI
     UI <-->|"AUTH:token, commands, STATE / SAY / PANEL / SETTINGS"| BR
     BR <-->|"signed UDP 9887 / 9888"| ORCH["orchestrator _network_loop<br/>GET_SETTINGS / SAVE_SETTINGS / APPROVE / REJECT"]
@@ -493,9 +479,7 @@ flowchart TB
 
     subgraph STAND["Standalone projects (not used by Flexie)"]
         WEB["flexie_web/ (React + Vite prototype)"]
-        VIS["vision/ (Next.js orb demo)"]
     end
-    VIS -. "orb scene and hand tracker were ported from here" .-> SRC
 ```
 
 ### 4.3 Templates, skills and data

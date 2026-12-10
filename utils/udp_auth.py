@@ -96,8 +96,12 @@ def pack(message: str, prefer_file: bool = False) -> str:
     return f"{_PREFIX}{get_token(prefer_file)} {message}"
 
 
-def unpack(raw: str):
-    """Return payload if ``raw`` carries a valid token, else None."""
+def unpack(raw: str, prefer_file: bool = False):
+    """Return payload if ``raw`` carries a valid token, else None.
+
+    ``prefer_file=True`` is for long-lived receivers (web bridge, phone gateway) that may be reused by a later
+    Flexie run: they check against the published token file first, like their senders do.
+    """
     if not raw or not raw.startswith(_PREFIX):
         return None
     rest = raw[len(_PREFIX):]
@@ -105,7 +109,7 @@ def unpack(raw: str):
     if not sep or not head:
         return None
     try:
-        expected = get_token()
+        expected = get_token(prefer_file=prefer_file)
     except Exception:
         return None
     if not hmac.compare_digest(head, expected):
@@ -121,7 +125,7 @@ UI_PORTS_FILE = os.path.join(_PROJECT_ROOT, ".flexie_ui_ports")
 _ports_lock = threading.Lock()
 
 
-def decode_ui_datagram(data) -> str | None:
+def decode_ui_datagram(data, prefer_file: bool = False) -> str | None:
     """Verify + decode one UI-bound datagram.
 
     Signed (``TOKEN:<t> payload``) datagrams yield the payload. Unsigned ones are
@@ -131,7 +135,7 @@ def decode_ui_datagram(data) -> str | None:
     try:
         raw = data.decode("utf-8", errors="replace") if isinstance(data, (bytes, bytearray)) else str(data)
         if raw.startswith(_PREFIX):
-            return unpack(raw)
+            return unpack(raw, prefer_file=prefer_file)
         if os.getenv(ALLOW_UNSIGNED_ENV, "") == "1":
             return raw
     except Exception as e:  # pragma: no cover - defensive

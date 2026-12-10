@@ -68,14 +68,16 @@ def test_abstention_only_lets_harmless_exact_commands_through():
 
 
 def test_chat_verdict_cannot_hide_a_destructive_router_hit():
-    assert reconcile("search", 0.95, D("chat")).do == "chat"
+    assert reconcile("search", 0.95, D("chat")).do == "exact"          # vote: a sure harmless keyword match wins
+    assert reconcile("search", 0.7, D("chat")).do == "chat"
     assert reconcile("power", 0.97, D("chat")).do == "agent"
     assert reconcile("file_delete", 0.95, D("chat")).do == "agent"
 
 
 def test_plan_and_ask_go_to_the_agent():
     assert reconcile("app_op", 1.0, D("plan")).do == "agent"
-    assert reconcile("app_op", 1.0, D("ask")).do == "agent"
+    assert reconcile("app_op", 1.0, D("ask")).do == "exact"            # the handler asks for the missing detail
+    assert reconcile("search", 0.7, D("ask")).do == "agent"
 
 
 def test_act_agreement_runs_the_exact_path():
@@ -89,11 +91,14 @@ def test_act_disagreement_on_a_destructive_action_asks():
 
 
 def test_act_disagreement_on_harmless_intents_rewrites_then_verifies():
-    assert reconcile("search", 0.95, D("act", intent="weather")).do == "translate"
+    assert reconcile("search", 0.95, D("act", intent="weather")).do == "exact"   # router sure: not outvoted
+    assert reconcile("search", 0.92, D("act", intent="weather")).do == "laya"
 
 
 def test_act_the_router_could_not_read_is_translated():
-    assert reconcile("conversational", 0.0, D("act", intent="app_op")).do == "translate"
+    a = reconcile("conversational", 0.0, D("act", intent="app_op"))
+    assert a.do == "laya" and a.intent == "app_op"
+    assert reconcile("conversational", 0.0, D("act", intent="app_op", route="review", p=0.99)).do == "agent"
 
 
 def test_domain_agreement_counts_as_agreement():
@@ -143,7 +148,7 @@ def test_shadow_logs_and_changes_nothing(monkeypatch, tmp_path):
             break
         time.sleep(0.05)
     row = json.loads((tmp_path / decision.SHADOW_LOG).read_text(encoding="utf-8").splitlines()[0])
-    assert row["router"] == ["app_op", 1.0] and row["laya"]["kind"] == "chat" and row["would"] == "chat"
+    assert row["router"] == ["app_op", 1.0] and row["laya"]["kind"] == "chat" and row["would"] == "exact"
 
 
 def test_on_block_refuses_before_anything_else(monkeypatch):
@@ -176,3 +181,23 @@ def test_on_overrides_an_exact_destructive_hit_that_laya_does_not_confirm(monkey
     o = _orch()
     assert agent.maybe_handle(o, "shut down the pc please", "shut down the pc please", "power", 0.97) is True
     assert seen == ["shut down the pc please"]
+
+
+# ───────────── vote: neither side is followed blindly ─────────────
+def test_vote_two_weak_votes_for_the_same_intent_act():
+    assert reconcile("weather", 0.7, D("act", intent="weather", route="review", p=0.7)).do == "exact"
+
+
+def test_vote_overconfident_uncalibrated_laya_cannot_act_alone():
+    # this checkpoint is often wrong at p=0.98; without calibration (route review) it never picks the intent itself
+    assert reconcile("conversational", 0.0, D("act", intent="weather", route="review", p=0.98)).do == "agent"
+
+
+def test_vote_laya_never_picks_an_irreversible_or_send_intent_alone():
+    for risky in ("file_delete", "power", "mail_send_pending", "comm", "exit", "mail_delete", "run_command"):
+        assert reconcile("conversational", 0.0, D("act", intent=risky)).do == "agent", risky
+
+
+def test_vote_sure_router_still_needs_laya_for_destructive():
+    assert reconcile("power", 0.98, D("act", intent="app_op")).do == "agent"
+    assert reconcile("power", 0.98, D("act", intent="power")).do == "exact"

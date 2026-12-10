@@ -58,6 +58,29 @@ from voice.tts_guard import TTSGuard
 MAX_PLANNING_DEPTH = 2
 
 
+
+def _taint_now(orch) -> bool:
+    """Whether untrusted content entered the current turn (stored on the command log entry for later learning decisions)."""
+    try:
+        from core.learning import policy
+        return policy.is_tainted(orch)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def find_wake_word(text: str, wake_words) -> tuple | None:
+    """(wake word, end index) when a wake word is spoken as whole words in the first three words, else None.
+
+    Substring matching woke on "deactivate focus mode" ("activate"), "play songs by alexis" ("alexi") and
+    "what does lexical mean" ("lexi"), and cut the command after the match.
+    """
+    low = (text or "").lower()
+    for w in sorted(wake_words, key=len, reverse=True):
+        m = re.search(r"(?<![a-z'])" + re.escape(w.lower()) + r"(?![a-z'])", low)
+        if m and len(low[:m.start()].split()) <= 2:
+            return w, m.end()
+    return None
+
 class FlexieOrchestrator:
     def __init__(self):
         import pythoncom
@@ -304,7 +327,17 @@ class FlexieOrchestrator:
             pass
         from core.self_model import CommandLog, SelfModel
         self.command_log = CommandLog()
+        from core.conversation_state import ConversationState
+        self.convo = ConversationState(self.ctx)       # what was asked / done / is being discussed; resolves short follow-ups
         self.self_model = SelfModel(self)
+        try:
+            from core.learning import Learning
+            self.learning = Learning(self)                   # corrections / skills / reflections (off | shadow | on)
+            if self.learning.store is not None:
+                self.learning.store.on_change = self._push_learning
+        except Exception as _e:  # noqa: BLE001 - learning is optional; the assistant must start without it
+            self.learning = None
+            self.logger.warning("learning mode unavailable: %s: %s", type(_e).__name__, _e)
         self._last_intent = None
         self._cmd_replies: list[str] = []
         self.memory_system = MemorySystem()
@@ -509,6 +542,16 @@ class FlexieOrchestrator:
             self.logger.warning("preference learning failed: %s: %s", type(e).__name__, e)
             return False
 
+    def _push_learning(self):
+        """Keep Settings > Memory's list of learned corrections / skills / lessons current."""
+        now = time.monotonic()
+        if now - getattr(self, "_learning_sent_at", 0.0) < 0.3:
+            return
+        self._learning_sent_at = now
+        lr = getattr(self, "learning", None)
+        if lr is not None:
+            self.send_to_ui("LEARNING", json.dumps(lr.snapshot(), default=str))
+
     def _push_prefs(self):
         """Keep the dashboard's Settings > Memory list current (text only)."""
         now = time.monotonic()
@@ -590,7 +633,7 @@ class FlexieOrchestrator:
             # Sentence boundary
             if any(c in buf for c in [". ", "! ", "? ", "\n"]):
                 # Split and queue complete sentences
-                parts = re.split(r'(?<=[.!?])\s+', buf)
+                parts = re.split(r'(?<=[!?])\s+|(?<=[^\d\s][.])\s+', buf)
                 for p in parts[:-1]:
                     if p.strip():
                         self.speak(p.strip(), record_chat=False)
@@ -607,6 +650,33 @@ class FlexieOrchestrator:
             return
         if not is_subcommand and depth == 0 and getattr(self, "permission_system", None):
             self.permission_system.clear_taint()  # a new user turn starts untainted
+        if not is_subcommand and depth == 0:
+            self._agent_tainted = False
+            if not getattr(self, "_state_restored", False):
+                self._state_restored = True
+                try:
+                    from core import persist_state
+                    got = persist_state.restore(self)       # draft / pending question / mail list / conversation, from before the restart
+                    if got:
+                        self.logger.info("[STATE] restored after restart: %s", ", ".join(got))
+                except Exception as _e:  # noqa: BLE001
+                    self.logger.debug("[STATE] restore skipped: %s", _e)
+            convo = getattr(self, "convo", None)
+            if convo is not None:
+                try:
+                    cmd = convo.resolve(cmd)           # "in amazon too" / "what about mumbai" / "another one" -> a complete command
+                    if convo.last_rewrite:
+                        self.logger.info("[CONVO] follow-up %r -> %r", *convo.last_rewrite)
+                except Exception as _e:  # noqa: BLE001
+                    self.logger.debug("[CONVO] resolve skipped: %s", _e)
+            self._last_user_cmd = cmd
+            lr = getattr(self, "learning", None)
+            if lr is not None:
+                handled = lr.intercept(cmd, source, depth, is_subcommand)
+                if handled is True:
+                    return
+                if isinstance(handled, str) and handled.strip():
+                    cmd = handled                      # "no, I meant X" runs X; the correction is learned when X works
         trace = self.trace_collector.start(
             cmd,
             agent="orchestrator",
@@ -647,14 +717,28 @@ class FlexieOrchestrator:
         finally:
             if usage_token is not None:
                 end_command(usage_token)
+            if record:
+                try:
+                    from core import persist_state
+                    persist_state.save(self)
+                except Exception as _e:  # noqa: BLE001
+                    self.logger.debug("[STATE] save skipped: %s", _e)
             if record and getattr(self, "command_log", None) is not None:
                 # never record the self-awareness questions themselves, or "what did you just do"
                 # would only ever describe itself
                 from core.self_model import classify as _self_q
                 if not (self._last_intent == "awareness" and _self_q(cmd)):
+                    try:
+                        self.convo.record(cmd, self._last_intent, outcome["ok"], self._cmd_replies[-1] if self._cmd_replies else None)
+                    except Exception as _e:  # noqa: BLE001
+                        self.logger.debug("[CONVO] record skipped: %s", _e)
                     self.command_log.add(cmd, self._last_intent, outcome["ok"], outcome["error"],
                                          self._cmd_replies[-1] if self._cmd_replies else None,
-                                         (time.perf_counter() - started) * 1000)
+                                         (time.perf_counter() - started) * 1000, tainted=_taint_now(self))
+                    lr = getattr(self, "learning", None)
+                    if lr is not None:
+                        last = self.command_log.last(1)
+                        lr.observe(cmd, self._last_intent, bool(last[0]["ok"]) if last else outcome["ok"], source, outcome["error"])
 
     def _attach_usage(self, trace) -> None:
         """Record the command's token/cost totals on its trace and log one summary line."""
@@ -706,6 +790,10 @@ class FlexieOrchestrator:
         self._route_cache[c] = (intent, confidence)
 
         if confidence < 0.8:
+            lr = getattr(self, "learning", None)
+            hint = lr.route_hint(c) if lr is not None else None       # confirmed correction: advisory, capped at 0.9, never authoritative
+            if hint:
+                return hint[0], hint[1], False
             learned = self.adaptive_router.get_cached_route(c)
             if learned:
                 return learned, min(self._ADAPTIVE_MAX_CONFIDENCE, max(confidence, 0.8)), False
@@ -902,8 +990,15 @@ class FlexieOrchestrator:
         # 1c. AGENT LAYER: the model understands the request and calls tools. Tried only when the keyword router is
         # unsure or the sentence holds several actions; any failure before it acted falls straight through to the
         # unchanged keyword path below. FLEXIE_AGENT=off disables it.
+        self._laya_vote = None
         if self._agent_handles(cmd, c, intent, confidence, is_subcommand, depth, source):
             return "executed"
+        vote = getattr(self, "_laya_vote", None)
+        if vote and vote[0] == cmd and vote[1]:
+            # Router was unsure and the calibrated Laya vote picked a harmless intent (core/agent/decision.reconcile).
+            self.logger.info("[LAYA] vote: %s (router had %s %.2f)", vote[1], intent, confidence)
+            intent, confidence = vote[1], 0.9
+        self._laya_vote = None
 
         # 2. TIER 2: DYNAMIC ROUTING (Agentic Brain)
         # Invoke AI reasoning for low confidence OR complex multi-step prompts
@@ -1007,7 +1102,7 @@ class FlexieOrchestrator:
             "vision_analyze": "Analyzing your screen now.",
             "vision_debug": "Looking for the error on your screen.",
             "browser_extract": "Reading the page content.",
-            "play_youtube": f"Starting YouTube playback for {c}."
+            # play_youtube: the handler already says "Playing X on YouTube." at once (live test: three announcements)
         }
         if intent in confirmations and not silent:
             if intent == "play_youtube" and any(x in c for x in ["next", "skip", "kip", "previous", "back"]):
@@ -1034,18 +1129,10 @@ class FlexieOrchestrator:
                 f"Formulate a friendly, extremely brief (max 12 words) clarification question asking if they meant this or what exactly they want."
             )
             clarification_q = self.brain.ask(prompt)
-            self.speak(clarification_q)
-
-            # Listen for user reply
-            reply = self.voice.listen(timeout=5)
-            if reply and reply != "[error_offline]" and len(reply.strip()) > 1:
-                combined_cmd = f"{c} (meaning: {reply})"
-                self.logger.info(f"[ORCHESTRATOR] Clarification received: '{reply}'. Re-queueing combined command: '{combined_cmd}'")
-                self.cmd_queue.put(combined_cmd)
-                return
-            else:
-                self.speak("Okay, let's cancel that or try again.")
-                return
+            # The answer is the user's NEXT message (core/clarify.py), never a listen() on this worker thread.
+            from core import clarify
+            clarify.ask(self, c, intent, clarification_q)
+            return
 
         return dispatch_intent(self, intent, c, silent)
 
@@ -1062,8 +1149,12 @@ class FlexieOrchestrator:
 
         try:
             data = json.loads(json_str)
-            tool = data.get("tool", "").lower()
+            tool = re.sub(r"[\s\-]+", "_", str(data.get("tool", "")).strip().lower())     # "search web" == "search_web"
+            if tool in ("search_web", "websearch", "web_search_tool", "google"):
+                tool = "web_search"
             args = data.get("args", {})
+            if not isinstance(args, dict):
+                args = {"query": str(args)}
 
             # Use silent=True for all sub-commands in hacker mode
             if tool == "open_app":
@@ -1186,6 +1277,19 @@ class FlexieOrchestrator:
                 self.automation.start()
         except Exception as _e:
             logging.debug("[core/orchestrator.py:747] Swallowed exception: %s: %s", type(_e).__name__, _e)
+        try:
+            from core import feature_registry as _features      # add-ons in core/features (alerts, chat bots, monitors)
+            started = _features.start_all(self)
+            if started:
+                self.logger.info("[FEATURES] started: %s", ", ".join(started))
+        except Exception as _e:  # noqa: BLE001
+            logging.debug("feature startup failed: %s", _e)
+        try:
+            from core import scheduler as _flexie_sched
+            from core.queue_item import tagged as _tagged
+            self.scheduler = _flexie_sched.start(lambda text: self.cmd_queue.put(_tagged(text, "schedule")))
+        except Exception as _e:  # noqa: BLE001
+            logging.debug("scheduler start failed: %s", _e)
         # Ensure system volume is up for voice
         try:
             SystemCtrl.set_volume(80)
@@ -1232,14 +1336,14 @@ class FlexieOrchestrator:
 
                 # Process the command
                 final_cmd = None
-                trigger = next((w for w in Config.WAKE_WORDS if w in text), None)
+                trigger = find_wake_word(text, Config.WAKE_WORDS)
 
                 if trigger:
                     self.active = True
                     self.send_to_ui("STATE", "WAKE")
                     if winsound:
                         winsound.Beep(700, 150)
-                    final_cmd = text.split(trigger, 1)[-1].strip()
+                    final_cmd = text[trigger[1]:].strip()
                     final_cmd = re.sub(r"^[,\.\!\?\s]+", "", final_cmd)
 
                     if not final_cmd:
@@ -1301,7 +1405,14 @@ class FlexieOrchestrator:
             self.stop_event.clear()
             print(f"\n[Orchestrator]: Processing Command: \"{cmd}\"")
             try:
-                result = self.handle_command(cmd)
+                from core.queue_item import source_of
+                result = self.handle_command(cmd) if source_of(cmd) == "user" else self.handle_command(cmd, source=source_of(cmd))
+                if source_of(cmd) == "user":
+                    try:
+                        from core.memory_extractor import on_turn as _memx_on_turn
+                        _memx_on_turn(str(cmd), self._cmd_replies[-1] if getattr(self, "_cmd_replies", None) else "", orch=self)
+                    except Exception as _e:  # noqa: BLE001
+                        logging.debug("[orchestrator] memory extractor hook: %s", _e)
                 # FIX 3: deferred (awaiting confirmation) or blocked commands must NOT be
                 # marked as executed for DAG/blocking callers.
                 if result_holder is not None:
@@ -1366,6 +1477,9 @@ class FlexieOrchestrator:
         bumping the generation makes it exit when that command returns, while the new worker
         immediately serves the commands queued behind it.
         """
+        retired = getattr(self, "_action_thread_id", None)
+        if retired is not None:
+            self._retired_threads = set(getattr(self, "_retired_threads", set())) | {retired}
         self._worker_gen = getattr(self, "_worker_gen", 0) + 1
         gen = self._worker_gen
         threading.Thread(target=self._action_worker, args=(gen,), daemon=True,
@@ -1539,11 +1653,13 @@ class FlexieOrchestrator:
                     if done is not None:
                         done.set()
         self._flush_speech()
+        had_draft = bool(getattr(self, "mail_draft", None))
         self.mail_draft = None                            # a half-built email is abandoned too
         self.agent_pending = None                         # and any question the agent was waiting on
         if hasattr(self, "_coding_agent_pending"):
             self._coding_agent_pending = None             # and which-coding-agent questions (stop never cleared these)
-        if self._controller_pending():
+        had_confirm = self._controller_pending()
+        if had_confirm:
             super(InterruptibleQueue, self.cmd_queue).put("cancel")   # resolved on the action worker
         elif getattr(self, "permission_system", None):
             try:
@@ -1555,8 +1671,10 @@ class FlexieOrchestrator:
         self.send_to_ui("STATE", "IDLE")
         self.send_to_ui("SAY", "Stopped.")
         self._announce_pending()
+        if had_confirm:
+            return                           # the queued "cancel" says "Cancelled. No action was taken." - one reply only
         try:
-            self._speech_queue.put("Okay, stopped.")
+            self._speech_queue.put("Okay, I discarded the draft. Nothing was sent." if had_draft else "Okay, stopped.")
         except Exception:  # noqa: BLE001
             pass
 
@@ -1722,6 +1840,29 @@ class FlexieOrchestrator:
                         self.preferences.clear()
                         self._prefs_sent_at = 0.0
                         self._push_prefs()
+                    elif msg == "GET_LEARNING":
+                        self._learning_sent_at = 0.0
+                        self._push_learning()
+                    elif msg.startswith("DELETE_LEARNING:") and getattr(self, "learning", None) is not None:
+                        try:
+                            _, table, rid = msg.split(":", 2)
+                            self.learning.delete(table, int(rid))
+                        except (ValueError, TypeError):
+                            pass
+                        self._learning_sent_at = 0.0
+                        self._push_learning()
+                    elif msg == "CLEAR_LEARNING" and getattr(self, "learning", None) is not None:
+                        self.learning.forget_all()
+                        self._learning_sent_at = 0.0
+                        self._push_learning()
+                    elif msg.startswith("SET_LEARNING:"):
+                        try:
+                            from core.learning import policy as _lp
+                            _lp.set_mode(msg.split(":", 1)[1])
+                        except ValueError:
+                            pass
+                        self._learning_sent_at = 0.0
+                        self._push_learning()
                     elif msg == "GET_CONTEXT":
                         self._ctx_sent_at = 0.0
                         self._push_context()

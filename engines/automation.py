@@ -16,7 +16,8 @@ class GoalExecutor:
     def execute(self, goal: str, *args, **kwargs):
         self.logger.info(f"GoalExecutor stub: {goal}")
         try:
-            self.orch.cmd_queue.put(goal)
+            from core.queue_item import tagged
+            self.orch.cmd_queue.put(tagged(goal, "automation"))
         except Exception as _e:
             logging.debug("[engines/automation.py:21] Swallowed exception: %s: %s", type(_e).__name__, _e)
         return f"Queued goal: {goal}"
@@ -141,7 +142,8 @@ class RuleEngine:
                     cmd = rule.get("command", "")
                     self.logger.info(f"RuleEngine: firing {rid} -> {cmd}")
                     try:
-                        self.orch.cmd_queue.put(cmd)
+                        from core.queue_item import tagged
+                        self.orch.cmd_queue.put(tagged(cmd, "automation"))
                     except Exception as _e:
                         logging.debug("[engines/automation.py] Swallowed exception: %s: %s", type(_e).__name__, _e)
             except Exception as e:
@@ -353,7 +355,8 @@ class AutomationScheduler:
         for job_id, cmd in fired:
             self.logger.info(f"Automation: Triggering {job_id} -> {cmd}")
             try:
-                self.orch.cmd_queue.put(cmd)
+                from core.queue_item import tagged
+                self.orch.cmd_queue.put(tagged(cmd, "automation"))
             except Exception as e:
                 self.logger.error(f"Automation trigger failed: {e}")
         if fired:

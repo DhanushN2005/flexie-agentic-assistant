@@ -63,6 +63,12 @@ def handle_search(orch, c):
             webbrowser.open("https://www.google.com")
         return True
 
+    try:
+        from core.search_query import build as _build_query
+        clean_query = _build_query(orch, c) or clean_query          # a real query, not the spoken sentence (uses the conversation)
+    except Exception as _e:  # noqa: BLE001
+        logging.debug("[search] query rewrite skipped: %s", _e)
+
     if clean_query:
         orch.send_to_ui("STATE", "PROCESSING")
         use_browser = _wants_browser_search(c, orch)
@@ -87,11 +93,18 @@ def handle_search(orch, c):
             return True
 
         # Knowledge search: ask the brain, then open a browser tab
-        summary = orch.brain.ask(
-            f"Query: {clean_query}. Give a concise Answer/Summary in 2-3 sentences for a voice assistant.",
-            max_tokens=200,
-        )
-        orch.ctx.update(query=clean_query, last_response=summary)
+        try:
+            summary = orch.brain.ask(
+                f"Query: {clean_query}. Give a concise Answer/Summary in 2-3 sentences for a voice assistant.",
+                max_tokens=200,
+            )
+        except Exception as _e:  # noqa: BLE001
+            logging.debug("[search] knowledge answer failed: %s: %s", type(_e).__name__, _e)
+            summary = None
+        if not summary or not str(summary).strip():
+            summary = f"I couldn't get an answer for {clean_query} right now, so I'm opening the search results instead."
+        else:
+            orch.ctx.update(query=clean_query, last_response=summary)
         orch.speak(summary)
 
         url = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_query)}"

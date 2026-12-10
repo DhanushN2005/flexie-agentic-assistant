@@ -553,7 +553,7 @@ class EmailEngine:
             msg["From"] = self.addr
             msg["To"] = to
             msg["Date"] = formatdate(localtime=True)
-            with smtplib.SMTP_SSL("smtp.gmail.com", 465) as srv:
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as srv:
                 srv.login(self.addr, self.pwd)
                 srv.send_message(msg)
             return f"Email sent to {to}."
@@ -577,7 +577,7 @@ class EmailEngine:
             msg["Date"] = formatdate(localtime=True)
             msg.attach(MIMEText(body_text, "plain"))
             msg.attach(MIMEText(body_html, "html"))
-            with smtplib.SMTP_SSL("smtp.gmail.com", 465) as srv:
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as srv:
                 srv.login(self.addr, self.pwd)
                 srv.send_message(msg)
             return f"Email sent to {to}."
@@ -690,9 +690,12 @@ class EmailEngine:
         if instruction:
             prompt += f"\nInstruction: {instruction}"
         try:
-            return brain.ask(prompt)
+            out = brain.ask(prompt)
         except Exception as e:
-            return f"Could not draft reply: {e}"
+            logging.warning("ai_draft_reply failed: %s", e)
+            return None
+        from core.llm_failure import is_failure_text
+        return None if (not out or not str(out).strip() or is_failure_text(out)) else out
 
     def ai_compose(self, brain, to: str, topic: str) -> dict:
         """Use AI to compose a full email (subject + body) for a given topic/request."""
@@ -703,6 +706,9 @@ class EmailEngine:
         )
         try:
             raw = brain.ask(prompt)
+            from core.llm_failure import is_failure_text
+            if not raw or not str(raw).strip() or is_failure_text(raw):
+                return None
             subject, body = "", raw
             if "SUBJECT:" in raw:
                 parts = raw.split("BODY:", 1)
@@ -710,4 +716,5 @@ class EmailEngine:
                 body = parts[1].strip() if len(parts) > 1 else raw
             return {"subject": subject, "body": body}
         except Exception as e:
-            return {"subject": f"Re: {topic}", "body": f"Error composing: {e}"}
+            logging.warning("ai_compose failed: %s", e)
+            return None

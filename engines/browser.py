@@ -49,7 +49,9 @@ class _PlaywrightWorker:
             return fn(*args, **kwargs)
         box: dict = {}
         done = threading.Event()
-        self._q.put((fn, args, kwargs, box, done))
+        # carry the caller's context (e.g. the SSRF "model origin" flag, core/security/ssrf.py) onto the worker thread
+        import contextvars
+        self._q.put((contextvars.copy_context().run, (fn,) + tuple(args), kwargs, box, done))
         if not done.wait(timeout):
             raise TimeoutError("Browser action timed out")
         if "error" in box:
@@ -105,7 +107,10 @@ class BrowserEngine:
             msg = str(e)
             # Cross-thread Playwright exceptions: treat session as healthy if refs exist
             # (the page is alive but we can't verify from this thread)
-            if any(k in msg.lower() for k in ("closed", "target", "browser", "connection")):
+            if "closed" in msg.lower():               # "Target page, context or browser has been closed": really dead
+                self.logger.info("is_healthy: browser is closed (%s)", msg[:60])
+                return False
+            if any(k in msg.lower() for k in ("target", "browser", "connection")):
                 self.logger.debug("is_healthy: cross-thread check inconclusive (%s) — assuming alive", msg[:60])
                 return self.page is not None and self.playwright is not None
             self.logger.warning("Browser heartbeat check failed: %s", e)
@@ -326,6 +331,16 @@ class BrowserEngine:
             if " " in url or ("." not in url and not url.startswith("localhost")):
                 return f"Invalid URL: '{url}'."
             url = f"https://{url}"
+        try:  # SSRF guard: strict only for URLs the MODEL produced (agent path); the user's own URLs are unchanged
+            from core.security.ssrf import guard, in_model_origin
+            if in_model_origin():
+                if not url.startswith(("http://", "https://")):
+                    return f"Blocked URL: only http(s) pages can be opened from a model's suggestion ('{url[:80]}')."
+                ok, why = guard(url)
+                if not ok:
+                    return f"Blocked URL: {why}."
+        except ImportError:
+            pass
         if not self._ensure_session():
             return "Failed to open browser."
         self._limit_tabs() # Limit tabs before navigating

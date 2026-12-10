@@ -1,8 +1,7 @@
 """Long-term preferences Flexie learns from what you say.
 
-Design idea adapted from Mem0 (Apache-2.0, https://github.com/mem0ai/mem0): pull short facts out of a conversation,
-then for each new fact decide ADD / UPDATE (replace an outdated one) / DELETE / do NOTHING, and bring back only the
-relevant ones when answering. This is a from-scratch version of just that idea: SQLite, Flexie's own language model
+Short facts are pulled out of a conversation; for each new fact Flexie decides ADD / UPDATE (replace an outdated one) /
+DELETE / do NOTHING, and brings back only the relevant ones when answering. SQLite, Flexie's own language model
 only as a fallback, no new package, no telemetry, nothing stored anywhere but ``data/preferences.db`` on this PC.
 
 What it keeps: stable preferences, habits, standing instructions, and a few personal details that help (name, role,
@@ -241,7 +240,7 @@ class PreferenceStore:
 
     # ---------------------------------------------------------------- writing
     def apply(self, fact: str, source: str = "rules") -> Learned:
-        """Decide what a new fact means for what we already know (the Mem0 idea): ADD, UPDATE, DELETE or NONE."""
+        """Decide what a new fact means for what we already know: ADD, UPDATE, DELETE or NONE."""
         raw = re.sub(r"\s+", " ", fact or "").strip()
         if not raw or contains_secret(raw) or _SENSITIVE.search(raw):      # check BEFORE masking: a masked secret no longer looks like one
             return Learned("NONE", "")

@@ -12,7 +12,6 @@ Flexie 2.0 is an advanced desktop AI assistant built for high-performance automa
 *   **System Metrics:** CPU, RAM and battery bars, with a warning toast above 90 % CPU.
 *   **Hardware Control Sliders:** System volume and screen brightness.
 *   **AI Core Switcher:** Hot-swappable personality modes (Professional, Hacker, Focus, etc.) from the mode selector.
-*   **Orb tab:** the 3D hand-gesture orb as a full-window overlay inside the dashboard (see section 6).
 *   **Approval dialog:** a risky command raises a modal with Approve / Reject (Esc rejects); it sends `APPROVE:<id>` / `REJECT:<id>` for that request.
 *   **API keys and models dialog:** set provider keys and models and the active provider from the page (`core/settings_service.py`). Key fields are write-only; the page only ever receives masked hints, and key values are never logged.
 *   **Mail badge** and a **quit notice** when Flexie shuts down.
@@ -54,17 +53,14 @@ Flexie 2.0 is an advanced desktop AI assistant built for high-performance automa
 *   **Read my screen:** reads the on-screen text (OCR) directly.
 *   **Visual Debugging:** Can identify error messages on your desktop and suggest fixes (needs the vision model).
 
-## 🔮 6. Vision Mode (hand-gesture orb)
+## 🔮 6. Vision Mode (removed)
 **Category: Interface**
-*   **"Open vision mode"** (also start/launch/run vision mode, "start the orb") starts the web bridge if needed and opens `http://localhost:8766/#orb`; an already-open dashboard switches to the Orb tab. **"Close vision mode"** closes the panel. There is no Node.js step and no separate server: the orb is a committed bundle (`interface/static/orb.js`, built from `interface/orb/`; it was ported from the standalone `vision/` Next.js app, which Flexie no longer launches).
-*   The orb shares the dashboard's origin and authenticated WebSocket, so it reflects Flexie's live state (idle, listening, thinking, speaking).
-*   Press **G** (or the button) to turn hand gestures on (pinch to spin, two-hand pinch to zoom). Gestures are **off by default**: only then does the page load MediaPipe (from `cdn.jsdelivr.net`, model from `storage.googleapis.com`; the page's CSP allows only those hosts for this) and ask for camera access, so gestures need internet access.
-*   Not yet exercised in a real browser: the orb rendering, the modals and camera hand tracking were checked with code tests, jsdom and a live bridge round-trip, not by eye.
+*   The 3D hand-gesture orb page was removed. "Open vision mode" now replies that it was removed and suggests "check my screen" (screenshot + vision model, OCR fallback).
 
 ---
 
 ## 🛑 Limitations
-*   **Windows-Centric:** The Qt HUD's Ctrl+F hotkey (`ctypes`), brightness control, and process management rely on Windows APIs (`ctypes`, `win32`).
+*   **Windows-Centric:** The Qt HUD's Ctrl+Alt+F hotkey (`ctypes`), brightness control, and process management rely on Windows APIs (`ctypes`, `win32`).
 *   **PyQt6 licence:** the HUD depends on PyQt6 (GPL v3 / commercial) while the project is MIT; this is an open decision.
 *   **API Dependency:** High-quality reasoning requires a 3rd party API key (Groq/Gemini). While Ollama is supported for offline use, performance scales with hardware.
 *   **Manual Captcha:** Flexie is designed to be a "Human-in-the-loop" agent; she detects captchas but does not solve them (safeguard).
@@ -85,10 +81,10 @@ Flexie 2.0 is an advanced desktop AI assistant built for high-performance automa
 *   **Clipboard privacy:** clipboard history is opt-in (`FLEXIE_CLIPBOARD_MONITOR=1`) and never stores OTPs, card numbers or token-looking text.
 
 ## 🔍 Edge Cases
-*   **Ctrl+F is global while the HUD runs:** the Qt HUD registers Ctrl+F as a global hotkey (it opens the spotlight popup), so other apps lose Ctrl+F (Find). If another app already owns it, the HUD simply runs without the hotkey.
+*   **Ctrl+Alt+F is global while the HUD runs:** the Qt HUD registers Ctrl+Alt+F as a global hotkey (it opens the spotlight popup); plain Ctrl+F stays free for Find in other apps. If another app already owns it, the HUD simply runs without the hotkey.
 *   **No HUD window or tray:** without a desktop session, or if PyQt6 is missing, the UI process exits and Flexie keeps running headless; say "open web ui" (or use the REST API) instead.
 *   **No blank Chrome at start-up:** Flexie's Playwright browser starts lazily, the first time something needs it. Set `FLEXIE_PREWARM_BROWSER=1` to pre-start it (it opens a visible blank Chromium window) for a faster first browser command.
-*   **Several dashboards open:** every open dashboard receives the same state updates; "open vision mode" opens an extra tab and also switches an open dashboard to its Orb tab.
+*   **Several dashboards open:** every open dashboard receives the same state updates.
 *   **Math Complexity:** While Flexie handles basic arithmetic and symbolic math, extremely high-order differential equations may require the "Browser Search" intent for full accuracy.
 
 ---

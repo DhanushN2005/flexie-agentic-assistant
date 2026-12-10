@@ -9,6 +9,14 @@ def handle_awareness(orch, c):
     cmd = c.lower().strip()
     cmd = re.sub(r"^(flexi|flexie|hey flexie|ok flexie)\b", "", cmd).strip()
 
+    # ---------------- "do you have X?" / "how do you decide?": answered from the live catalogue and switches ----------------
+    from core.capability_answers import HOW_Q, capability_answer, how_i_work
+    grounded = how_i_work() if HOW_Q.search(cmd) else capability_answer(cmd)
+    if grounded:
+        orch.ctx.update(last_response=grounded, query=c)
+        orch.speak(grounded)
+        return True
+
     # ---------------- live self-model: grounded answers about what I am / did / can do ----------------
     grounded = orch.self_model.answer(cmd) if getattr(orch, "self_model", None) else None
     if grounded:

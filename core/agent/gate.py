@@ -35,6 +35,20 @@ _CONTROL = re.compile(r"^\s*(?:confirm|cancel|approve|deny|reject|yes|yeah|yep|n
                       r"send\s+it|go\s+ahead|do\s+it)\W*$", re.I)
 
 
+# One plain volume / brightness / player command ("set volume to 30%", "stop song", "next song", "what song is this").
+_SIMPLE_CONTROL = re.compile(
+    r"^\s*(?:please\s+)?(?:"
+    r"(?:set|turn|put|make)\s+(?:the\s+)?(?:volume|brightness|sound)\s+(?:to|at|by)?\s*\d+\s*(?:%|percent)?|"
+    r"(?:(?:turn|put)\s+)?(?:up|down|increase|decrease|raise|lower)\s+(?:the\s+)?(?:volume|brightness|sound)(?:\s+by\s+\d+\s*(?:%|percent)?)?|"
+    r"(?:turn\s+)?(?:volume|brightness|sound)\s+(?:up|down)(?:\s+by\s+\d+)?|"
+    r"(?:un)?mute(?:\s+(?:it|the\s+sound|the\s+volume))?|"
+    r"(?:stop|pause|resume|continue|skip|next|previous|halt)(?:\s+(?:the|this|that))?(?:\s+(?:song|music|video|track|playback))?|"
+    r"(?:next|previous)\s+(?:song|track|video)|"
+    r"(?:what\s+(?:is\s+)?)?now\s+playing|(?:what|which)\s+(?:song|track|video)\s+is\s+(?:this|playing)|"
+    r"close\s+(?:the\s+)?(?:u\s*tube|you\s*tube)(?:\s+tab)?"
+    r")\W*$", re.I)
+
+
 def agent_mode() -> str:
     value = os.environ.get("FLEXIE_AGENT", "on").strip().lower()
     return value if value in ("off", "shadow", "on") else "on"
@@ -78,6 +92,8 @@ def should_use_agent(text: str, intent: str, confidence: float, is_subcommand: b
         return False, "control word"
     if intent in NEVER_AGENT_INTENTS:
         return False, f"exact handler ({intent})"
+    if intent in ("media", "youtube") and confidence >= 0.9 and _SIMPLE_CONTROL.match(t):
+        return False, "exact simple control"            # one plain player/volume command: run it directly, no model, no second spoken summary
     compound = is_compound(t)
     fuzzy = confidence < EXACT_CONFIDENCE or intent in FUZZY_INTENTS
     if not (compound or fuzzy):

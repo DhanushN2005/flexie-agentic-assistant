@@ -1,0 +1,131 @@
+[
+  {
+    "id": "r1",
+    "name": "Biryani Blues",
+    "cuisine": ["Biryani", "Indian", "Hyderabadi"],
+    "rating": 4.5,
+    "reviewCount": 2100,
+    "priceForTwo": 400,
+    "deliveryTime": 30,
+    "offer": "50% OFF up to ₹100",
+    "emoji": "🍛",
+    "theme": "#f8b400",
+    "menu": [
+      { "id": "r1m1", "name": "Chicken Dum Biryani", "description": "Tender chicken layered with long-grain basmati, cooked on dum. Served with mirchi ka salan & raita.", "price": 289, "veg": false, "category": "Recommended", "emoji": "🍗" },
+      { "id": "r1m2", "name": "Mutton Biryani", "description": "Succulent mutton pieces slow-cooked with aromatic spices and saffron rice.", "price": 349, "veg": false, "category": "Recommended", "emoji": "🍖" },
+      { "id": "r1m3", "name": "Veg Hyderabadi Biryani", "description": "Garden vegetables and paneer folded into fragrant dum biryani.", "price": 219, "veg": true, "category": "Recommended", "emoji": "🥘" },
+      { "id": "r1m4", "name": "Paneer Butter Masala", "description": "Cottage cheese cubes in a rich tomato-butter gravy.", "price": 229, "veg": true, "category": "Main Course", "emoji": "🧀" },
+      { "id": "r1m5", "name": "Butter Chicken", "description": "Classic tandoori chicken in a creamy makhani gravy.", "price": 269, "veg": false, "category": "Main Course", "emoji": "🍗" },
+      { "id": "r1m6", "name": "Galouti Kebab (4 pcs)", "description": "Melt-in-mouth minced meat kebabs, Lucknowi style.", "price": 199, "veg": false, "category": "Starters", "emoji": "🍢" },
+      { "id": "r1m7", "name": "Hara Bhara Kebab (4 pcs)", "description": "Spinach and green pea patties, crisp outside soft inside.", "price": 159, "veg": true, "category": "Starters", "emoji": "🥬" },
+      { "id": "r1m8", "name": "Gulab Jamun (2 pcs)", "description": "Warm khoya dumplings soaked in rose sugar syrup.", "price": 89, "veg": true, "category": "Desserts", "emoji": "🍮" },
+      { "id": "r1m9", "name": "Sweet Lassi", "description": "Chilled creamy yogurt drink with a hint of cardamom.", "price": 79, "veg": true, "category": "Beverages", "emoji": "🥤" }
+    ]
+  },
+  {
+    "id": "r2",
+    "name": "Pizza Hut Express",
+    "cuisine": ["Pizza", "Italian", "Fast Food"],
+    "rating": 4.2,
+    "reviewCount": 5400,
+    "priceForTwo": 500,
+    "deliveryTime": 25,
+    "offer": "FLAT ₹125 OFF above ₹499",
+    "emoji": "🍕",
+    "theme": "#e23744",
+    "menu": [
+      { "id": "r2m1", "name": "Pepperoni Pizza", "description": "Loaded with pepperoni and 100% mozzarella on a pan crust.", "price": 349, "veg": false, "category": "Recommended", "emoji": "🍕" },
+      { "id": "r2m2", "name": "Farmhouse Pizza", "description": "Onion, capsicum, mushroom, tomato & jalapeño.", "price": 319, "veg": true, "category": "Recommended", "emoji": "🍕" },
+      { "id": "r2m3", "name": "Chicken Tikka Pizza", "description": "Tandoori chicken tikka, onion, mint mayo drizzle.", "price": 379, "veg": false, "category": "Recommended", "emoji": "🍕" },
+      { "id": "r2m4", "name": "Garlic Breadsticks", "description": "Freshly baked breadsticks with garlic butter & herbs.", "price": 129, "veg": true, "category": "Sides", "emoji": "🥖" },
+      { "id": "r2m5", "name": "Peri Peri Fries", "description": "Crispy fries tossed in smoky peri peri seasoning.", "price": 119, "veg": true, "category": "Sides", "emoji": "🍟" },
+      { "id": "r2m6", "name": "Chicken Wings (6 pcs)", "description": "Glazed wings with your choice of classic or spicy sauce.", "price": 249, "veg": false, "category": "Sides", "emoji": "🍗" },
+      { "id": "r2m7", "name": "Choco Lava Cake", "description": "Molten chocolate centre, baked fresh.", "price": 99, "veg": true, "category": "Desserts", "emoji": "🍫" },
+      { "id": "r2m8", "name": "Coke (500 ml)", "description": "Ice-cold cola to wash it all down.", "price": 60, "veg": true, "category": "Beverages", "emoji": "🥤" }
+    ]
+  },
+  {
+    "id": "r3",
+    "name": "Sushi Sakura",
+    "cuisine": ["Japanese", "Sushi", "Asian"],
+    "rating": 4.7,
+    "reviewCount": 980,
+    "priceForTwo": 900,
+    "deliveryTime": 40,
+    "offer": "20% OFF on first order",
+    "emoji": "🍣",
+    "theme": "#2b6777",
+    "menu": [
+      { "id": "r3m1", "name": "California Roll (8 pcs)", "description": "Crab stick, avocado, cucumber rolled with sesame rice.", "price": 320, "veg": false, "category": "Recommended", "emoji": "🍣" },
+      { "id": "r3m2", "name": "Spicy Tuna Roll (8 pcs)", "description": "Fresh tuna with spicy mayo and scallions.", "price": 390, "veg": false, "category": "Recommended", "emoji": "🍣" },
+      { "id": "r3m3", "name": "Veggie Maki (8 pcs)", "description": "Avocado, cucumber, carrot, pickled radish.", "price": 250, "veg": true, "category": "Recommended", "emoji": "🥒" },
+      { "id": "r3m4", "name": "Chicken Ramen", "description": "Rich chicken broth, noodles, egg, scallion & chashu.", "price": 340, "veg": false, "category": "Mains", "emoji": "🍜" },
+      { "id": "r3m5", "name": "Veg Gyoza (6 pcs)", "description": "Pan-fried dumplings with ponzu dipping sauce.", "price": 220, "veg": true, "category": "Starters", "emoji": "🥟" },
+      { "id": "r3m6", "name": "Edamame", "description": "Steamed young soybeans with sea salt.", "price": 150, "veg": true, "category": "Starters", "emoji": "🫛" },
+      { "id": "r3m7", "name": "Matcha Ice Cream", "description": "Creamy Japanese green tea ice cream.", "price": 170, "veg": true, "category": "Desserts", "emoji": "🍨" },
+      { "id": "r3m8", "name": "Green Tea (Hot)", "description": "Sencha leaves steeped to perfection.", "price": 90, "veg": true, "category": "Beverages", "emoji": "🍵" }
+    ]
+  },
+  {
+    "id": "r4",
+    "name": "Burger Barn",
+    "cuisine": ["Burgers", "American", "Fast Food"],
+    "rating": 4.3,
+    "reviewCount": 3300,
+    "priceForTwo": 350,
+    "deliveryTime": 20,
+    "offer": "Buy 1 Get 1 Free",
+    "emoji": "🍔",
+    "theme": "#ff8c42",
+    "menu": [
+      { "id": "r4m1", "name": "Classic Cheeseburger", "description": "Grilled patty, cheddar, lettuce, tomato, house sauce.", "price": 189, "veg": false, "category": "Recommended", "emoji": "🍔" },
+      { "id": "r4m2", "name": "Crispy Veg Burger", "description": "Golden veg patty with cheese and tangy mayo.", "price": 139, "veg": true, "category": "Recommended", "emoji": "🍔" },
+      { "id": "r4m3", "name": "Double Patty BBQ Burger", "description": "Two juicy patties, smoked BBQ sauce, crispy onions.", "price": 279, "veg": false, "category": "Recommended", "emoji": "🍔" },
+      { "id": "r4m4", "name": "Loaded Nachos", "description": "Corn chips with jalapeños, cheese sauce & salsa.", "price": 169, "veg": true, "category": "Sides", "emoji": "🧀" },
+      { "id": "r4m5", "name": "Chicken Nuggets (8 pcs)", "description": "Crispy bite-sized chicken with dips.", "price": 159, "veg": false, "category": "Sides", "emoji": "🍗" },
+      { "id": "r4m6", "name": "Thick Shake - Chocolate", "description": "Old-school hand-spun chocolate shake.", "price": 129, "veg": true, "category": "Beverages", "emoji": "🥤" },
+      { "id": "r4m7", "name": "Brownie Sundae", "description": "Warm brownie, vanilla ice cream, chocolate sauce.", "price": 149, "veg": true, "category": "Desserts", "emoji": "🍨" }
+    ]
+  },
+  {
+    "id": "r5",
+    "name": "Green Bowl Salads",
+    "cuisine": ["Healthy", "Salads", "Continental"],
+    "rating": 4.6,
+    "reviewCount": 640,
+    "priceForTwo": 450,
+    "deliveryTime": 35,
+    "offer": "FREE delivery above ₹299",
+    "emoji": "🥗",
+    "theme": "#3c9a5f",
+    "menu": [
+      { "id": "r5m1", "name": "Caesar Salad", "description": "Romaine, parmesan, croutons & creamy Caesar dressing.", "price": 219, "veg": true, "category": "Recommended", "emoji": "🥗" },
+      { "id": "r5m2", "name": "Grilled Chicken Bowl", "description": "Quinoa, grilled chicken, avocado, cherry tomato.", "price": 299, "veg": false, "category": "Recommended", "emoji": "🍗" },
+      { "id": "r5m3", "name": "Mexican Bean Bowl", "description": "Black beans, corn, rice, salsa, guacamole.", "price": 249, "veg": true, "category": "Recommended", "emoji": "🌯" },
+      { "id": "r5m4", "name": "Greek Yogurt Parfait", "description": "Layered yogurt with granola & honey.", "price": 149, "veg": true, "category": "Desserts", "emoji": "🍯" },
+      { "id": "r5m5", "name": "Cold Pressed Orange Juice", "description": "No sugar, no water - just oranges.", "price": 129, "veg": true, "category": "Beverages", "emoji": "🧃" },
+      { "id": "r5m6", "name": "Sweet Potato Fries", "description": "Baked sweet potato fries with chipotle dip.", "price": 139, "veg": true, "category": "Sides", "emoji": "🍟" }
+    ]
+  },
+  {
+    "id": "r6",
+    "name": "Dosa Hut",
+    "cuisine": ["South Indian", "Indian", "Breakfast"],
+    "rating": 4.4,
+    "reviewCount": 4100,
+    "priceForTwo": 250,
+    "deliveryTime": 25,
+    "offer": "₹75 OFF above ₹199",
+    "emoji": "🥞",
+    "theme": "#c9842a",
+    "menu": [
+      { "id": "r6m1", "name": "Masala Dosa", "description": "Crisp dosa with spiced potato masala, sambar & chutney.", "price": 129, "veg": true, "category": "Recommended", "emoji": "🥞" },
+      { "id": "r6m2", "name": "Mysore Masala Dosa", "description": "Dosa smeared with red chutney before the potato masala.", "price": 149, "veg": true, "category": "Recommended", "emoji": "🥞" },
+      { "id": "r6m3", "name": "Ghee Podi Idli (4 pcs)", "description": "Steamed idlis tossed in gunpowder & ghee.", "price": 119, "veg": true, "category": "Recommended", "emoji": "🍥" },
+      { "id": "r6m4", "name": "Onion Uttapam", "description": "Thick pancake topped with onions & coriander.", "price": 139, "veg": true, "category": "Recommended", "emoji": "🧅" },
+      { "id": "r6m5", "name": "Filter Coffee", "description": "Strong South Indian decoction with frothed milk.", "price": 59, "veg": true, "category": "Beverages", "emoji": "☕" },
+      { "id": "r6m6", "name": "Medu Vada (2 pcs)", "description": "Crispy lentil doughnuts with sambar.", "price": 99, "veg": true, "category": "Starters", "emoji": "🍩" },
+      { "id": "r6m7", "name": "Jalebi (100 g)", "description": "Hot, syrupy spirals of fried batter.", "price": 79, "veg": true, "category": "Desserts", "emoji": "🍬" }
+    ]
+  }
+]

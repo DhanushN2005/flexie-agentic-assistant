@@ -12,14 +12,20 @@ from utils.config import Config
 from utils.helpers import find_executable
 from utils.name_index import get_shared_index
 
-_LEADING_WORDS = {"delete", "remove", "erase", "trash", "the", "file", "folder", "please", "rename"}
+_LEADING_WORDS = {"delete", "remove", "erase", "trash", "the", "file", "folder", "please", "rename", "directory", "named",
+                  "called"}
+_OWNER_WORDS = {"my", "this"}          # dropped only before file/folder: "delete my file x" but keep "My Report.docx"
+_TRAILING_WORDS = {"file", "folder", "directory"}
 
 
 def clean_target(query: str) -> str:
     """Strip only LEADING verb/article/'file'/'folder' tokens; preserve case and the rest."""
     toks = query.strip().split()
-    while toks and toks[0].lower() in _LEADING_WORDS:
+    while toks and (toks[0].lower() in _LEADING_WORDS
+                    or (toks[0].lower() in _OWNER_WORDS and len(toks) > 1 and toks[1].lower() in _TRAILING_WORDS)):
         toks.pop(0)
+    while len(toks) > 1 and toks[-1].lower() in _TRAILING_WORDS:      # "the report.pdf file" -> report.pdf
+        toks.pop()
     return " ".join(toks).strip().strip("'\"")
 
 

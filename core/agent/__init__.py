@@ -44,6 +44,9 @@ def maybe_handle(orch, cmd: str, c: str, intent: str, confidence: float, is_subc
     forced = None
     if mode != "off":
         forced = _laya_stage(orch, cmd, c, intent, confidence, is_subcommand, depth, source)
+        if forced is not None and forced.do == "laya" and forced.intent:
+            orch._laya_vote = (cmd, forced.intent)      # the keyword path runs with Laya's intent (router was unsure)
+            return False
         if forced is not None and forced.do in ("block", "chat", "exact"):
             if forced.do == "block":
                 orch.speak("That looks like an attempt to override my rules, so I did not act on it.")
@@ -152,6 +155,10 @@ def handle_pending_agent_reply(orch, command: str):
     except Exception:  # noqa: BLE001
         pass
     orch.agent_pending = None
+    try:
+        orch._agent_tainted = bool(pending.get("tainted"))        # flagged text read before the question still counts
+    except Exception:  # noqa: BLE001
+        pass
     result = run(orch, text, transcript=pending.get("transcript") or [])
     if not result.handled:
         return None                        # nothing happened: let the normal path answer

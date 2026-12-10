@@ -46,7 +46,7 @@ def install_laya(src: str) -> int:
     return 0
 
 
-def install_translator(adapter: str, base: str, create: bool) -> int:
+def install_translator(adapter: str, base: str, create: bool, quantize: str = "q4_K_M") -> int:
     import torch
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -62,9 +62,20 @@ def install_translator(adapter: str, base: str, create: bool) -> int:
     mf.write_text(MODELFILE.format(merged=str(merged).replace("\\", "/")), encoding="utf-8")
     print("merged model:", merged, "\nModelfile:", mf)
     cmd = ["ollama", "create", "flexie-translator", "-f", str(mf)]
+    if quantize and quantize.lower() != "none":
+        cmd += ["--quantize", quantize]             # ollama quantizes the merged fp16 weights while it imports them (about 3.4 GB -> 1.1 GB)
     if create and shutil.which("ollama"):
-        return subprocess.call(cmd)
+        rc = subprocess.call(cmd)
+        if rc:
+            print("ollama could not import/quantize the safetensors folder; use the llama.cpp route below, or retry with --quantize none")
+        else:
+            print("registered flexie-translator", f"({quantize})" if quantize else "")
+        return rc
     print("register it with:", " ".join(cmd), "\nthen set FLEXIE_TRANSLATOR=on")
+    print("If ollama refuses the safetensors folder (architecture not supported), convert it with llama.cpp first:")
+    print("  python convert_hf_to_gguf.py", merged, "--outfile", OUT / "translator.gguf", "--outtype q8_0")
+    print("  (then ollama create flexie-translator -f <Modelfile> --quantize q4_K_M, or use llama.cpp's llama-quantize for Q4_K_M)")
+    print("and change the FROM line of the Modelfile to that .gguf file.")
     return 0
 
 
@@ -74,8 +85,9 @@ def main() -> int:
     ap.add_argument("path")
     ap.add_argument("--base", default="Qwen/Qwen3-1.7B")
     ap.add_argument("--create", action="store_true")
+    ap.add_argument("--quantize", default="q4_K_M", help="ollama quantization for the translator (q4_K_M, q5_K_M, q8_0 or none)")
     a = ap.parse_args()
-    return install_laya(a.path) if a.what == "laya" else install_translator(a.path, a.base, a.create)
+    return install_laya(a.path) if a.what == "laya" else install_translator(a.path, a.base, a.create, a.quantize)
 
 
 if __name__ == "__main__":

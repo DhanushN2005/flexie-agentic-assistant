@@ -271,6 +271,67 @@ def cert_covers(ips: list[str], cert_dir: str = CERT_DIR) -> bool:
 
 
 # ── Device store (JSON file, shared with the CLI) ──────────────────────────────
+class _CrossProcessLock:
+    """Re-entrant lock that also excludes OTHER processes (the CLI revoking a phone while the server runs).
+
+    A thread lock alone let the server's stale copy overwrite a CLI revoke. Uses a lock file with msvcrt on
+    Windows (fcntl elsewhere); if the OS lock is unavailable it still works as a thread lock.
+    """
+
+    def __init__(self, path: str):
+        self.path = path
+        self._rlock = threading.RLock()
+        self._depth = 0
+        self._fh = None
+
+    def __enter__(self):
+        self._rlock.acquire()
+        self._depth += 1
+        if self._depth == 1:
+            try:
+                self._fh = open(self.path, "a+b")
+                deadline = time.monotonic() + 5.0
+                while True:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+                            self._fh.seek(0)
+                            msvcrt.locking(self._fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        else:
+                            import fcntl
+                            fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if time.monotonic() > deadline:
+                            logging.warning("device store lock busy for 5 s; continuing without it")
+                            break
+                        time.sleep(0.02)
+            except OSError as e:
+                logging.debug("device store lock file unavailable: %s", e)
+                self._fh = None
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if self._depth == 1 and self._fh is not None:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        self._fh.seek(0)
+                        msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                self._fh.close()
+                self._fh = None
+        finally:
+            self._depth -= 1
+            self._rlock.release()
+        return False
+
+
 class DeviceStore:
     """Paired devices, the pending pairing code and the panic switch, in one JSON file.
 
@@ -280,7 +341,7 @@ class DeviceStore:
 
     def __init__(self, path: str = STORE_FILE):
         self.path = path
-        self._lock = threading.RLock()
+        self._lock = _CrossProcessLock(path + ".lock")
         self._fail_times: list[float] = []
         self._locked_until = 0.0
         self._seen_written: dict[str, float] = {}
@@ -303,7 +364,18 @@ class DeviceStore:
         tmp = f"{self.path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2)
-        os.replace(tmp, self.path)
+        for attempt in range(6):                       # Windows: another process may have the file open for a moment
+            try:
+                os.replace(tmp, self.path)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                    raise
+                time.sleep(0.05 * (attempt + 1))
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -503,7 +575,7 @@ class StateHub:
                 continue
             except OSError:
                 break
-            msg = udp_auth.decode_ui_datagram(data)
+            msg = udp_auth.decode_ui_datagram(data, prefer_file=True)
             if not msg or ":" not in msg:
                 continue
             tag, _, value = msg.partition(":")

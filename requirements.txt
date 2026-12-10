@@ -47,7 +47,7 @@ pypdf>=6.21.4,<7.0.0
 # UI
 PyQt6>=6.5.0
 pygame>=2.5.0
-edge-tts>=7.0.0  # neural TTS voices (natural, Jarvis-style)
+edge-tts>=7.0.0  # neural TTS voices (natural)
 
 # Async Support
 nest-asyncio>=1.5.8

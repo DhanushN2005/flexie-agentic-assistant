@@ -1,0 +1,9 @@
+{"t": 1796566371.1, "kind": "correction", "phrase": "flexiee wake up\\", "capability": "search", "via": "rephrase"}
+{"t": 1796566719.5, "kind": "correction", "phrase": "close the claude desktop", "capability": "status", "via": "rephrase"}
+{"t": 1796566873.3, "kind": "correction", "phrase": "okay", "capability": "awareness", "via": "rephrase"}
+{"t": 1796566925.6, "kind": "correction", "phrase": "can you connect to your bowser extension?", "capability": "app_op", "via": "rephrase"}
+{"t": 1796567251.4, "kind": "correction", "phrase": "tell me abt what we talking so far", "capability": "browser_search", "via": "rephrase"}
+{"t": 1796570236.5, "kind": "correction", "phrase": "forget", "capability": "youtube", "via": "rephrase"}
+{"t": 1796639718.0, "kind": "correction", "phrase": "ng", "capability": "play_youtube", "via": "rephrase"}
+{"t": 1796718981.1, "kind": "correction", "phrase": "my favourite colour is teal", "capability": "search", "via": "rephrase"}
+{"t": 1796742059.8, "kind": "skill_offer", "steps": ["install google-auth-oauthlib", "setup google calendar"]}

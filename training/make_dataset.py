@@ -174,21 +174,44 @@ def extras2() -> None:
 
 def split() -> None:
     rows = [json.loads(l) for l in (DATA / "paraphrased.jsonl").read_text(encoding="utf-8").splitlines()]
-    if (DATA / "paraphrased2.jsonl").exists():
-        rows += [json.loads(l) for l in (DATA / "paraphrased2.jsonl").read_text(encoding="utf-8").splitlines()]
-    for extra in ("extras.jsonl", "extras2.jsonl", "extras3.jsonl", "extras4.jsonl", "extras5.jsonl", "extras6.jsonl"):
+    by_command: dict[str, dict] = {}
+    for name in ("paraphrased2.jsonl", "paraphrased2_claude.jsonl"):       # Groq's wordings + Claude-authored ones, merged per command
+        if (DATA / name).exists():
+            for l in (DATA / name).read_text(encoding="utf-8").splitlines():
+                r = json.loads(l)
+                prev = by_command.get(r["command"])
+                if prev is None:
+                    by_command[r["command"]] = r
+                else:
+                    prev["paraphrases"] = list(dict.fromkeys(prev["paraphrases"] + r["paraphrases"]))
+    rows += list(by_command.values())
+    for extra in ("extras.jsonl", "extras2.jsonl", "extras3.jsonl", "extras4.jsonl", "extras5.jsonl", "extras6.jsonl", "extras7.jsonl", "extras8.jsonl", "extras9.jsonl", "extras10.jsonl"):
         if (DATA / extra).exists():
             rows += [json.loads(l) for l in (DATA / extra).read_text(encoding="utf-8").splitlines()]
     random.shuffle(rows)
-    n = len(rows)
-    cut = {"test": rows[: int(n * .10)], "val": rows[int(n * .10): int(n * .18)], "train": rows[int(n * .18):]}
+    # Stratified by intent: a canonical command still never appears in two splits, but EVERY intent with enough commands gets
+    # some in val and test (a purely random split left 38 intents with no validation row and 33 with no test row).
+    by_intent: dict[str, list[dict]] = {}
+    for r in rows:
+        by_intent.setdefault(r["intent"], []).append(r)
+    cut = {"test": [], "val": [], "train": []}
+    for group in by_intent.values():
+        k = len(group)
+        n_test = max(1, round(k * .10)) if k >= 3 else 0
+        n_val = max(1, round(k * .08)) if k >= 4 else 0
+        cut["test"] += group[:n_test]
+        cut["val"] += group[n_test:n_test + n_val]
+        cut["train"] += group[n_test + n_val:]
+    for rs in cut.values():
+        random.shuffle(rs)
     for name, rs in cut.items():
         with (DATA / f"{name}.jsonl").open("w", encoding="utf-8") as f:
             for r in rs:
-                texts = r["paraphrases"] if r["intent"] in NONACT else [r["command"]] + r["paraphrases"]
+                texts = r["paraphrases"] if (r["intent"] in NONACT or r.get("laya_only")) else [r["command"]] + r["paraphrases"]
+                texts = [t for t in texts if isinstance(t, str) and t.strip()]       # a laya_only row has no canonical command: never an empty phrase
                 for i, t in enumerate(dict.fromkeys(texts)):
                     row = {"text": t, "intent": r["intent"], "command": r["command"],
-                           "exact": i == 0 and r["intent"] not in NONACT and r["intent"] != "agent_task"}
+                           "exact": i == 0 and r["intent"] not in NONACT and r["intent"] != "agent_task" and not r.get("laya_only")}
                     if r.get("laya_only"):
                         row["translator"] = False        # no canonical command: for Laya only, skipped by the translator training
                     f.write(json.dumps(row) + chr(10))

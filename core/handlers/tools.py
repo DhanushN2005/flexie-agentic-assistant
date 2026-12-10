@@ -12,7 +12,10 @@ def _safe_eval(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return node.value
     if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
-        return _BINOPS[type(node.op)](_safe_eval(node.left), _safe_eval(node.right))
+        left, right = _safe_eval(node.left), _safe_eval(node.right)
+        if isinstance(node.op, ast.Pow) and (abs(right) > 1000 or (abs(left) > 1 and abs(right) * len(str(int(abs(left)))) > 4000)):
+            raise ValueError("number too large")
+        return _BINOPS[type(node.op)](left, right)
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARYOPS:
         return _UNARYOPS[type(node.op)](_safe_eval(node.operand))
     raise ValueError("unsupported expression")
@@ -31,6 +34,9 @@ _UNARYOPS = {ast.USub: operator.neg, ast.UAdd: operator.pos}
 
 def _extract_expr(c: str) -> str:
     text = c.lower()
+    text = re.sub(r"(\d)\s*x\s*(\d)", r"\1*\2", text)                  # "2x3", "2 x 3"
+    text = re.sub(r"\bnegative\s+(?=\d)", "-", text)                    # "negative 5 plus 3"
+    text = re.sub(r"(^|[^\d\s]\s*|\b(?:is|of|calculate|compute|what's)\s+)minus\s+(?=\d)", r"\1-", text)  # leading "minus 5"
     replacements = [
         (r"\bto the power of\b", "**"),
         (r"\bpower of\b", "**"),
@@ -109,7 +115,14 @@ def handle_translate(orch, c):
         return True
     text, lang = m.group(1).strip(), m.group(2).strip()
     orch.speak(f"Translating to {lang}.")
-    result = orch.brain.translate(text, lang)
+    try:
+        result = orch.brain.translate(text, lang)
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("translate failed: %s: %s", type(e).__name__, e)
+        result = None
+    if not result or not str(result).strip():
+        orch.speak("I couldn't translate that right now. The language model didn't answer, so please try again in a moment.")
+        return True
     orch.ctx.update(last_response=result)
     orch.speak(result)
     return True

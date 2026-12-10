@@ -89,42 +89,97 @@ def decide(text: str, call=None) -> Decision | None:
 
 
 class Action(NamedTuple):
-    do: str        # exact | translate | agent | chat | block
+    do: str        # exact | laya | translate | agent | chat | block
     why: str
+    intent: str = ""   # for do == "laya": the intent Laya picked, run by the normal keyword path
+
+
+ROUTER_SURE = 0.95       # a keyword override this sure is high precision: Laya cannot outvote it on a harmless command
+LAYA_SURE = 0.90         # Laya probability that counts as a confident vote even before calibration says "auto"
+WEAK_AGREE = 0.60        # two weak votes for the SAME intent are enough to act
+
+
+def _laya_may_run(intent: str) -> bool:
+    """Laya alone may only pick a known intent that reads or is reversible (never irreversible / send / spend)."""
+    if intent in DESTRUCTIVE_INTENTS:
+        return False
+    try:
+        from core.agent.catalogue import Effect, get
+        cap = get(intent)
+        return cap is not None and cap.effect <= Effect.WRITE_REVERSIBLE
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _agree(router_intent: str, d: Decision) -> bool:
+    return router_intent == d.intent or bool(d.domain and _same_domain(router_intent, d.domain))
 
 
 def reconcile(router_intent: str, router_conf: float, d: Decision | None) -> Action:
-    """What to do given the keyword router's answer and Laya's. Pure; the whole safety policy lives here."""
+    """Vote between the keyword router and Laya. Pure; the whole safety policy lives here.
+
+    Neither side is followed blindly:
+      * no Laya answer             -> the router decides exactly as before (this is also FLEXIE_LAYA=off)
+      * both name the same intent  -> run it (two weak votes that agree are trusted too)
+      * router very sure, harmless -> the router wins; Laya cannot override a precise keyword match
+      * router unsure, Laya calibrated-sure (route auto) -> Laya's intent runs, harmless intents only
+      * any disagreement touching a destructive intent -> the agent asks, never a guess
+    """
+    router_hit = router_intent != "conversational" and router_conf >= 0.5
     exact = router_conf >= 0.9 and router_intent != "conversational"
+    harmless = router_intent not in DESTRUCTIVE_INTENTS
     if d is None:
         return Action("exact" if exact else "agent", "laya unavailable: router decides as before")
+
+    laya_sure = d.route == "auto" or d.probability >= LAYA_SURE
+
     if d.kind == "block":
         if d.route == "auto":
             return Action("block", "laya: injection / override attempt")
-        # Laya leaned towards block but did not reach its calibrated threshold: refusing on a hunch would reject real requests
-        # ("play a song from the jailer movie"). The agent decides instead, with the injection scanner and the taint rules on.
+        # A hesitant block never refuses on a hunch ("play a song from the jailer movie"): the agent decides with the
+        # injection scanner and taint rules on, and a precise harmless keyword match still runs.
+        if exact and harmless and router_conf >= ROUTER_SURE:
+            return Action("exact", "laya leaned towards block but abstained; router sure and harmless")
         return Action("agent", "laya leaned towards block but abstained: agent decides with injection guards")
-    if d.route != "auto":
-        # Laya abstained. A harmless exact command may proceed; anything destructive or unclear goes to the agent.
-        if exact and router_intent not in DESTRUCTIVE_INTENTS:
-            return Action("exact", "laya abstained, router exact and harmless")
-        return Action("agent", "laya abstained")
+
+    if d.kind == "act" and router_hit and _agree(router_intent, d) and (exact or d.probability >= WEAK_AGREE or laya_sure):
+        return Action("exact", "router and laya agree")
+
+    if exact and not harmless:
+        # destructive keyword hit: only run it on the exact path when Laya agrees (handled above)
+        return Action("agent", f"router found a destructive command ({router_intent}) and laya did not confirm it: ask")
+
+    if d.kind == "act" and d.intent in DESTRUCTIVE_INTENTS and not _agree(router_intent, d):
+        return Action("agent", f"laya read a destructive action ({d.intent}) the router did not: ask")
+
+    if router_hit and not harmless and not _agree(router_intent, d):
+        return Action("agent", f"router hit a destructive intent weakly ({router_intent}) and laya read {d.intent or d.kind}: ask")
+
+    if d.kind == "plan":
+        return Action("agent", "laya: several steps")
+
+    if exact and router_conf >= ROUTER_SURE:
+        return Action("exact", f"router sure ({router_intent} {router_conf:.2f}); laya said {d.kind}/{d.intent or '-'}")
+
     if d.kind == "chat":
-        if exact and router_intent in DESTRUCTIVE_INTENTS:
-            return Action("agent", "laya says chat but router found a destructive command: ask")
+        if exact:
+            return Action("exact", "laya says chat, router exact and harmless: router decides")
         return Action("chat", "laya: not a task")
-    if d.kind in ("plan", "ask"):
-        return Action("agent", f"laya: {d.kind}")
-    # kind == act: one action
-    router_hit = router_intent != "conversational" and router_conf >= 0.5
-    if router_hit and router_intent in DESTRUCTIVE_INTENTS and not exact and router_intent != d.intent:
-        return Action("agent", f"router hit a destructive intent weakly ({router_intent}) and laya read {d.intent}: ask")
+
+    if d.kind == "ask":
+        if exact:
+            return Action("exact", "laya: a detail is missing; the handler asks for it")
+        return Action("agent", "laya: ask")
+
+    # kind == act, router not sure (or not agreeing)
+    if d.route == "auto" and d.intent and _laya_may_run(d.intent):
+        return Action("laya", f"router unsure ({router_intent} {router_conf:.2f}); laya sure: {d.intent}", d.intent)
     if exact:
-        if router_intent == d.intent or (d.domain and _same_domain(router_intent, d.domain)):
-            return Action("exact", "router and laya agree")
-        if router_intent in DESTRUCTIVE_INTENTS or d.intent in DESTRUCTIVE_INTENTS:
-            return Action("agent", f"disagree on a destructive action ({router_intent} vs {d.intent}): ask")
-        return Action("translate", f"disagree ({router_intent} vs {d.intent}): rewrite then verify")
+        return Action("exact", "laya abstained, router exact and harmless")
+    if d.route != "auto":
+        return Action("agent", "laya abstained")
+    if d.intent and not _laya_may_run(d.intent):
+        return Action("agent", f"laya read {d.intent}, which sends or cannot be undone: the agent asks first")
     return Action("translate", "laya: one action the router could not read")
 
 

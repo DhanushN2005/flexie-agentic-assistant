@@ -172,9 +172,21 @@ class YouTubeController(BrowserEngine):
             return "No active YouTube session."
         try:
             self.page.focus("body")
-            if action in ("pause", "resume", "play", "stop"):
-                self.page.keyboard.press("k")
-                return f"Video {action}ed."
+            if action == "close":
+                self.page.close()
+                return "Closed the YouTube tab."
+            if action in ("pause", "stop", "resume", "play"):
+                # Set the state explicitly: the "k" key TOGGLES, so "stop" on an already paused video would start it again.
+                want_pause = action in ("pause", "stop")
+                try:
+                    done = self.page.evaluate(
+                        "(p) => { const v = document.querySelector('video'); if (!v) return null;"
+                        " if (p) { v.pause(); } else { v.play(); } return v.paused; }", want_pause)
+                except Exception:  # noqa: BLE001
+                    done = None
+                if done is None:
+                    self.page.keyboard.press("k")
+                return "Paused." if want_pause else "Playing."
             elif action == "next":
                 self.page.keyboard.press("Shift+N")
                 return "Playing next."

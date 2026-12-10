@@ -367,7 +367,7 @@ Thresholds are tuned from the shadow log; start with the table.
 Implementation: one `data/flexie.db` with WAL, FTS5 for keyword search and **sqlite-vec** for vectors **(verify
 Windows wheel)**, replacing ChromaDB. Fewer moving parts, one backup file, and "forget" becomes one transaction.
 
-### 6.2 Write path (from the Mem0 idea already used in `core/preferences.py`)
+### 6.2 Write path (as already used in `core/preferences.py`)
 
 ```
 WRITE(statement):

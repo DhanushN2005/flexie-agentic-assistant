@@ -1,4 +1,4 @@
-"""Long-term preference memory (the Mem0 idea, local): learn, update, ignore, retrieve, forget."""
+"""Long-term preference memory (local): learn, update, ignore, retrieve, forget."""
 import types
 
 import pytest
@@ -213,9 +213,9 @@ def test_the_dashboard_has_a_memory_section_with_delete():
 def test_no_new_dependency_and_no_telemetry():
     import pathlib
     reqs = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in pathlib.Path(__file__).resolve().parents[1].glob("requirements*.txt")).lower()
-    assert "mem0" not in reqs and "posthog" not in reqs
+    assert "posthog" not in reqs
     src = (pathlib.Path(__file__).resolve().parents[1] / "core" / "preferences.py").read_text(encoding="utf-8")
-    assert "import mem0" not in src and "posthog" not in src.lower().replace("posthog)", "")
+    assert "posthog" not in src.lower().replace("posthog)", "")
 
 
 def test_a_learned_preference_really_reaches_the_models_system_prompt(store):

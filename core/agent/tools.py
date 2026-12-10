@@ -123,6 +123,11 @@ def _run_command(orch, args: dict) -> ToolResult:
             return ToolResult(False, TAINT_REFUSAL, no_effect=True)
     captured: list[str] = []
     orch._agent_capture = captured
+    # The command was written by the model: any URL it makes Flexie open gets the SSRF guard (core/security/ssrf.py),
+    # except a private host the user named in their own words ("open my dev server on localhost 3000").
+    from core.security.ssrf import model_origin
+    origin = model_origin(str(getattr(orch, "last_command_name", "") or ""))
+    origin.__enter__()
     try:
         ctl = getattr(orch, "controller", None)
         if ctl is not None and hasattr(ctl, "execute"):
@@ -138,6 +143,7 @@ def _run_command(orch, args: dict) -> ToolResult:
         logger.warning("run_command(%r) failed: %s", cmd, e)
         return ToolResult(False, f"the command raised an error: {type(e).__name__}: {e}")
     finally:
+        origin.__exit__(None, None, None)
         orch._agent_capture = None
         if force and ctl_ref(orch) is not None:
             ctl_ref(orch)._force_confirm_next = False     # never leaks into the next, unrelated command
@@ -228,6 +234,13 @@ def _mail_stage(orch, args: dict) -> ToolResult:
 # ───────────────────────────── calendar / meet ─────────────────────────────
 def _open_url(url: str) -> bool:
     import webbrowser
+
+    from core.security.ssrf import is_safe_url
+    # the agent's own tools only open public http(s) pages (hosts are Flexie's own constants: no DNS lookup needed)
+    ok, why = is_safe_url(url, resolve=False)
+    if not ok:
+        logger.warning("refused to open %r: %s", (url or "")[:200], why)
+        return False
     try:
         return bool(webbrowser.open(url))
     except Exception as e:  # noqa: BLE001

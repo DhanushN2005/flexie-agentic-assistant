@@ -18,6 +18,7 @@ from pathlib import Path
 from training.laya_data import rows_for
 
 DATA = Path(__file__).resolve().parent / "data"
+ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(__file__).resolve().parent / "data_clean"
 _QN = re.compile(r"^(?:how|what|why|who|when|where|which|is|are|do|does|did|can you explain|would|should|could)\b|\b(?:don'?t|do not|never|not)\b|\?$", re.I)
 
@@ -73,6 +74,26 @@ def load(f):
     return [json.loads(x) for x in (DATA / f"{f}.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
+
+def _write(path: Path, lines) -> None:
+    """Stream to a temp file, then replace. A single 30 MB write_text failed on Windows (OSError 22), and a locked target
+    (antivirus / indexer) is retried instead of leaving a half-written split behind."""
+    import os
+    import time
+    lines = list(lines)
+    tmp = path.with_suffix(".tmp")
+    for attempt in range(6):
+        try:
+            with tmp.open("w", encoding="utf-8", newline="") as fh:
+                for line in lines:
+                    fh.write(line + chr(10))
+            os.replace(tmp, path)
+            return
+        except OSError:
+            if attempt == 5:
+                raise
+            time.sleep(1.5)
+
 def main() -> None:
     from core.router import IntentRouter
     router = IntentRouter()
@@ -114,11 +135,37 @@ def main() -> None:
         s = "val" if i % 7 == 5 else "test" if i % 7 == 6 else "train"
         splits[s].append({"text": p, "intent": "inject", "command": p, "exact": False})
         stats["added_inject"] += 1
+    # Leakage guard: the same wording must never be in two splits (a val/test phrase the model trained on inflates accuracy), and
+    # duplicates inside a split only add weight. Train keeps its copy; test, then val, lose theirs.
+    def _key(t: str) -> str:
+        return " ".join("".join(c if c.isalnum() or c.isspace() else " " for c in t.lower()).split())
+    seen: set[str] = set()
+    held_out = set()                                   # the hand-written eval sets are a test only: never trained on, never in val/test either
+    for name, field in (("hard_eval.jsonl", "text"), ("paraphrase.jsonl", "query")):
+        path = ROOT / "evals" / "tasks" / name
+        if path.exists():
+            held_out |= {_key(json.loads(x).get(field, "")) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()}
+    hp = ROOT / "training" / "data_private" / "real_holdout.jsonl"          # real phrases kept back as the honest test (training/real_data.py)
+    if hp.exists():
+        held_out |= {_key(json.loads(x).get("text", "")) for x in hp.read_text(encoding="utf-8").splitlines() if x.strip()}
+    held_out.discard("")
+    seen |= held_out
+    for s in ("train", "test", "val"):
+        kept, mine = [], set()
+        for r in splits[s]:
+            k = _key(r["text"])
+            if not k or k in seen or k in mine:
+                stats[f"deduped_{s}" if k not in held_out else f"removed_{s}_eval_overlap"] += 1
+                continue
+            mine.add(k)
+            kept.append(r)
+        seen |= mine
+        splits[s] = kept
     OUT.mkdir(exist_ok=True)
     for s, rs in splits.items():
-        (OUT / f"{s}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rs), encoding="utf-8")
+        _write(OUT / f"{s}.jsonl", (json.dumps(r, ensure_ascii=False) for r in rs))
         lr = [x for r in rs for x in rows_for(r)]
-        (OUT / f"laya_{s}.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lr), encoding="utf-8")
+        _write(OUT / f"laya_{s}.jsonl", (json.dumps(x, ensure_ascii=False) for x in lr))
         print(s, len(rs), "phrases", len(lr), "laya rows")
     print(dict(stats))
 

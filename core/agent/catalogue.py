@@ -113,7 +113,7 @@ _TABLE = (
     _c("mail_reply", "draft a reply for approval", W, True, ""),
     _c("mail_forward", "draft a forward for approval", W, True, ""),
     _c("mail_draft", "save an email as a draft", W, True, ""),
-    _c("mail_send_pending", "send, or explain there is nothing to send, after 'send it'", W, True, ""),
+    _c("mail_send_pending", "send, or explain there is nothing to send, after 'send it'", S, True, ""),
     _c("mail_delete", "delete a mail", I, True, ""),
     _c("mail_archive", "archive a mail", W, True, ""),
     _c("mail_mark_read", "mark a mail as read", W, True, ""),
@@ -157,6 +157,9 @@ _TABLE = (
     _c("dev_explain", "explain code or an error", R, True, ""),
     _c("coding_agent", "hand a coding task to Claude Code, Antigravity, opencode or Codex", W, True, ""),
     _c("automation", "create or run a saved automation rule", W, False, ""),
+    _c("doctor", "run a health check of Flexie itself (packages, mic, models, ports)", R, False, "run diagnostics"),
+    _c("schedule", "schedule a command to run later or on a repeat; list or cancel schedules", W, False,
+       "schedule check the weather every day at 8am"),
     _c("complex", "a multi-step request to be split into steps", W, True, ""),
     _c("job_status", "status of a build job", R, False, ""),
     _c("job_open", "open a finished build in the browser or editor", W, False, ""),
@@ -184,22 +187,48 @@ CATALOGUE: dict[str, Capability] = {c.intent: c for c in _TABLE}
 assert len(CATALOGUE) == len(_TABLE), "duplicate intent in the capability table"
 
 
+_EFFECT_NAMES = {"read": R, "write": W, "irreversible": I, "send": S}
+
+
+def _feature_caps() -> list[Capability]:
+    """Capabilities of the add-on features (core/features/*), built fresh so late registrations show up."""
+    try:
+        from core import feature_registry
+        return [_c(f.intent, f.summary or f.intent.replace("_", " "), _EFFECT_NAMES.get(f.effect, W), f.online, f.example)
+                for f in feature_registry.features() if f.intent not in CATALOGUE]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _all_caps() -> list[Capability]:
+    return list(_TABLE) + _feature_caps()
+
+
 def get(intent: str) -> Capability | None:
-    return CATALOGUE.get(intent)
+    cap = CATALOGUE.get(intent)
+    if cap is None:
+        cap = next((c for c in _feature_caps() if c.intent == intent), None)
+    return cap
 
 
 def effect_of(intent: str) -> Effect:
     """Effect class of an intent. An intent nobody classified is treated as a reversible write (never silently READ)."""
-    cap = CATALOGUE.get(intent)
+    cap = get(intent)
     return cap.effect if cap else Effect.WRITE_REVERSIBLE
 
 
+# Long-running jobs that change a project on disk and spend model time. Live test: the agent rewrote "remind me to fix
+# the project tomorrow" into a command that started a repair pass on the last project. From the agent they always ask.
+AGENT_ASK_FIRST = frozenset({"dev_build", "sdd_build", "job_fix", "job_resume", "resume_build", "fix_build", "coding_agent",
+                             "job_launch", "code_build"})
+
+
 def needs_confirmation(intent: str) -> bool:
-    return effect_of(intent) in NEEDS_CONFIRMATION
+    return effect_of(intent) in NEEDS_CONFIRMATION or intent in AGENT_ASK_FIRST
 
 
 def examples() -> list[Capability]:
-    return [c for c in _TABLE if c.example]
+    return [c for c in _all_caps() if c.example]
 
 
 _WORD = re.compile(r"[a-z]{3,}")
@@ -214,7 +243,7 @@ def shortlist(request: str, k: int = 12) -> list[Capability]:
     if not words:
         return []
     scored = []
-    for idx, cap in enumerate(_TABLE):
+    for idx, cap in enumerate(_all_caps()):
         hay = set(_WORD.findall((cap.summary + " " + cap.example + " " + cap.intent.replace("_", " ")).lower()))
         score = len(words & hay)
         if score:

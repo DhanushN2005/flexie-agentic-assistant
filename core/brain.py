@@ -13,6 +13,9 @@ from urllib.request import Request, urlopen
 # imported only where they are used.
 from core.llm_providers import build_gemini_client, gemini_generate
 from core.persona import SELF_FACTS, compose_system_prompt
+from core.security.credential_stripper import strip as _strip_creds
+from core.security.credential_stripper import strip_messages as _strip_messages
+from core.security.rate_limiter import FallbackState
 from core.skills import build_catalog, discover_skills
 from core.telemetry.redact import redact_secrets
 from core.telemetry.usage import messages_text, track_llm
@@ -94,7 +97,10 @@ def _wants_json(system_override) -> bool:
 
 
 def _safe(err) -> str:
-    return redact_secrets(err)
+    return _strip_creds(redact_secrets(err))
+
+
+_FB_LOCK = threading.Lock()
 
 
 class Brain:
@@ -249,11 +255,55 @@ class Brain:
         except Exception:
             return True
 
+    # ------------------------------------------------------------------ fallback state (cooldowns + limits)
+    # A provider+model that answered
+    # 429 / 503 / timed out is parked (Retry-After, else 15 s doubling to 5 min) and skipped without a call; a token
+    # bucket per provider keeps Flexie under the known request limits. Lazily created so Brain.__new__ fakes work.
+    def _fallback(self) -> FallbackState:
+        fb = self.__dict__.get("_fallback_state")
+        if fb is None:
+            with _FB_LOCK:
+                fb = self.__dict__.get("_fallback_state")
+                if fb is None:
+                    rpm = getattr(Config, "PROVIDER_RPM", None)
+                    fb = self.__dict__["_fallback_state"] = FallbackState(rpm if isinstance(rpm, dict) else None)
+        return fb
+
+    def _cloud_providers(self) -> list[str]:
+        """Configured cloud providers in fallback order."""
+        names = []
+        for name, attr in (("groq", "groq_client"), ("openai", "openai_client"), ("deepseek", "deepseek_client"),
+                           ("mistral", "mistral_client")):
+            if getattr(self, attr, None):
+                names.append(name)
+        if getattr(self, "_gemini_enabled", False) or getattr(self, "gemini_new_client", None) is not None:
+            names.append("gemini")
+        if getattr(self, "anthropic_client", None):
+            names.append("anthropic")
+        return names
+
+    def fallback_status(self) -> dict:
+        """Current fallback state: what is cooling down, who answered last, how often local stood in."""
+        snap = self._fallback().snapshot()
+        snap["order"] = self._cloud_providers() + ["ollama (local)"]
+        return snap
+
+    def describe_fallback(self) -> str:
+        """One or two sentences for "which model are you using" and the performance report."""
+        return self._fallback().describe(self._cloud_providers())
+
+    def _cloud_failed(self, provider: str, model: str, exc) -> None:
+        wait = self._fallback().failed(provider, model, exc)
+        if wait:
+            logger.warning("[Fallback] %s (%s) cooling down for %.0f s; going to the next provider", provider, model, wait)
+
     def _report(self, name: str, ok: bool, error: str = "") -> None:
         """Feed outcomes into the one shared circuit breaker (the provider manager's)."""
         pm = getattr(self, "provider_manager", None)
         if pm is None:
             return
+        if not ok and self._fallback().take_skipped(name):
+            return                      # skipped for a cooldown / client-side limit: not a provider failure
         try:
             pm.report(name, ok, error)
         except Exception as _e:
@@ -360,6 +410,7 @@ class Brain:
             messages.append({"role": "system", "content": sys_p})
         prompt_text = str(prompt or "").strip()
         limit = getattr(Config, "CONVERSATION_HISTORY_TURNS", 20)
+        turns = []
         for item in Brain._normalize_history(history)[-limit:]:
             role = item.get("role", "user")
             content = str(item.get("content", "")).strip()
@@ -367,17 +418,34 @@ class Brain:
                 continue
             if role == "user" and content == prompt_text:
                 continue
-            messages.append({"role": role, "content": content})
+            turns.append({"role": role, "content": content})
+        # Over the char budget: older turns become one "Earlier in this conversation: ..." line (core/sessions).
+        summary = ""
+        try:
+            from core.sessions.compression import compress_history
+            summary, turns = compress_history(turns, getattr(Config, "CONVERSATION_HISTORY_CHARS", 8000))
+        except Exception as _e:  # noqa: BLE001
+            logging.debug("[core/brain.py] history compression skipped: %s", _e)
+        if summary and messages:
+            messages[0] = {"role": "system", "content": f"{messages[0]['content']}\n\n{summary}"}
+        elif summary:
+            messages.append({"role": "user", "content": summary})
+        messages.extend(turns)
         messages.append({"role": "user", "content": prompt})
         return messages
 
     @staticmethod
     def _history_as_text(history):
-        return "\n".join(
-            f"{item.get('role', 'user').capitalize()}: {item.get('content', '')}"
-            for item in Brain._normalize_history(history)
-            if item.get("content")
-        )
+        items = [i for i in Brain._normalize_history(history) if isinstance(i, dict) and i.get("content")]
+        summary = ""
+        try:
+            from core.sessions.compression import compress_history
+            summary, items = compress_history(items, getattr(Config, "CONVERSATION_HISTORY_CHARS", 8000))
+        except Exception as _e:  # noqa: BLE001
+            logging.debug("[core/brain.py] history compression skipped: %s", _e)
+        lines = [summary] if summary else []
+        lines += [f"{item.get('role', 'user').capitalize()}: {item.get('content', '')}" for item in items]
+        return "\n".join(lines)
 
     def _provider_for_client(self, client) -> str:
         if client is not None and client is getattr(self, "groq_client", None):
@@ -394,8 +462,15 @@ class Brain:
         if not client:
             return None
         label = self._provider_for_client(client)
+        fb = self._fallback()
+        admitted, why = fb.admit(label, model)
+        if not admitted:
+            logger.info("[Fallback] skipping %s (%s): %s", label, model, why)
+            return None
         try:
-            kwargs = dict(model=model, messages=self._build_messages(sys_p, prompt, history), timeout=self._request_timeout())
+            # credentials never leave the machine in a cloud prompt
+            messages = _strip_messages(self._build_messages(sys_p, prompt, history))
+            kwargs = dict(model=model, messages=messages, timeout=self._request_timeout())
             if max_tokens is not None:
                 kwargs["max_tokens"] = max_tokens
             with track_llm(label, model, messages=kwargs["messages"]) as call:
@@ -406,18 +481,26 @@ class Brain:
                     call.fail("EmptyResponse")
                     return None
                 call.done(text, getattr(resp, "usage", None))
+            fb.succeeded(label, model)
             return text
         except Exception as e:
             logging.debug("[core/brain.py] %s call failed: %s: %s", label, type(e).__name__, e)
             logger.warning("[%s Error (%s)]: %s", label, model, _safe(e))
+            self._cloud_failed(label, model, e)
             return None
 
     def _ask_anthropic(self, prompt: str, sys_p: str, history=None, max_tokens: int | None = None) -> str | None:
         if not self.anthropic_client:
             return None
+        anthropic_model = getattr(Config, 'ANTHROPIC_MODEL', 'claude-sonnet-4-20250514')
+        fb = self._fallback()
+        admitted, why = fb.admit("anthropic", anthropic_model)
+        if not admitted:
+            logger.info("[Fallback] skipping anthropic (%s): %s", anthropic_model, why)
+            return None
         try:
-            anthropic_model = getattr(Config, 'ANTHROPIC_MODEL', 'claude-sonnet-4-20250514')
-            a_messages = self._build_messages("", prompt, history)
+            a_messages = _strip_messages(self._build_messages("", prompt, history))
+            sys_p = _strip_creds(sys_p)
             with track_llm("anthropic", anthropic_model, prompt_text=sys_p + "\n" + messages_text(a_messages)) as call:
                 resp = self.anthropic_client.messages.create(
                     model=anthropic_model, max_tokens=max_tokens or 2048, system=sys_p, messages=a_messages,
@@ -428,10 +511,12 @@ class Brain:
                     call.fail("EmptyResponse")
                     return None
                 call.done(text, getattr(resp, "usage", None))
+            fb.succeeded("anthropic", anthropic_model)
             return text
         except Exception as e:
             logging.debug("[core/brain.py] anthropic call failed: %s: %s", type(e).__name__, e)
             logger.warning("[Anthropic Error]: %s", _safe(e))
+            self._cloud_failed("anthropic", anthropic_model, e)
             return None
 
     _GEMINI_FALLBACK_MODELS = ("gemini-flash-latest", "gemini-3.8-flash")
@@ -445,9 +530,15 @@ class Brain:
         history_text = self._history_as_text(history)
         text_in = (f"Recent conversation:\n{history_text}\n\nUser: {prompt}"
                    if history_text else prompt)
+        text_in, sys_p = _strip_creds(text_in), _strip_creds(sys_p)      # no credentials in a cloud prompt
+        fb = self._fallback()
         tried = []
         candidates = [gname] + [m for m in self._GEMINI_FALLBACK_MODELS if m != gname]
         for model in candidates:
+            admitted, why = fb.admit("gemini", model)
+            if not admitted:
+                logger.info("[Fallback] skipping gemini (%s): %s", model, why)
+                continue
             tried.append(model)
             try:
                 with track_llm("gemini", model, prompt_text=sys_p + "\n" + text_in) as call:
@@ -459,11 +550,13 @@ class Brain:
                         return None
                     call.done(text, getattr(resp, "usage_metadata", None))
                 self._gemini_working_model = model  # remember the model that works
+                fb.succeeded("gemini", model)
                 return text
             except Exception as e:
                 msg = str(e)
                 logging.debug("[core/brain.py] gemini call failed: %s: %s", type(e).__name__, e)
                 logger.warning("[Gemini Error (%s)]: %s - Falling back", model, _safe(e))
+                self._cloud_failed("gemini", model, e)
                 # A retired / unknown / overloaded model: try the next known-good model name. Anything else
                 # (quota, network, bad key) goes straight to the next provider.
                 if not ("NOT_FOUND" in msg or "no longer available" in msg or " 404" in msg
@@ -606,6 +699,14 @@ class Brain:
         Returns an ``_Uncacheable`` string for anything that is not a real model answer.
         """
         sys_p = system_override or self.system_prompt
+        if not system_override:
+            try:  # the date/time/timezone, so "tomorrow" and "this friday" resolve (core/sessions/time_context.py)
+                from core.sessions.time_context import time_context_line
+                _tc = time_context_line()
+                if _tc:
+                    sys_p = f"{sys_p}\n\n{_tc}"
+            except Exception as _e:  # noqa: BLE001
+                logging.debug("[core/brain.py] time context skipped: %s", _e)
 
         vs = getattr(self, "vector_store", None)
         vector_ok = bool(vs) and getattr(vs, "rag_available", True)
@@ -683,7 +784,9 @@ class Brain:
             # (name, call) in fallback order, only for providers that have a client. Each call returns
             # text or None and never raises.
             def _oc(client, model):
-                return lambda: self._ask_openai_compatible(client, model, prompt, sys_p, max_tokens, history)
+                fn = lambda: self._ask_openai_compatible(client, model, prompt, sys_p, max_tokens, history)  # noqa: E731
+                fn.fb_model = model                     # lets the cooldown filter below see provider+model
+                return fn
 
             chain = []
             groq_client = getattr(self, "groq_client", None)
@@ -710,9 +813,14 @@ class Brain:
                 if client:
                     chain.append((pname, _oc(client, getattr(Config, cfg, default))))
             if getattr(self, "_gemini_enabled", False) or getattr(self, "gemini_new_client", None) is not None:
-                chain.append(("gemini", lambda: self._ask_gemini(prompt, sys_p, max_tokens, history, img_path)))
+                g_call = lambda: self._ask_gemini(prompt, sys_p, max_tokens, history, img_path)  # noqa: E731
+                g_call.fb_model = getattr(self, "_gemini_working_model", None) or getattr(
+                    Config, 'GEMINI_MODEL', getattr(self, 'gemini_model_name', 'gemini-flash-latest'))
+                chain.append(("gemini", g_call))
             if getattr(self, "anthropic_client", None):
-                chain.append(("anthropic", lambda: self._ask_anthropic(prompt, sys_p, history, max_tokens)))
+                a_call = lambda: self._ask_anthropic(prompt, sys_p, history, max_tokens)  # noqa: E731
+                a_call.fb_model = getattr(Config, 'ANTHROPIC_MODEL', 'claude-sonnet-4-20250514')
+                chain.append(("anthropic", a_call))
 
             if img_path:
                 # Text-only models never see the image and would invent a description: only
@@ -720,10 +828,21 @@ class Brain:
                 tried.update(n for n, _ in chain if n != "gemini")
                 chain = [(n, c) for n, c in chain if n == "gemini"]
 
+            fb = self._fallback()
+            wanted = [(name, call) for name, call in chain if active in ("auto", name)]
+            # provider+model pairs parked after a 429 / 503 / timeout are skipped without a call
+            cooling = [(n, c) for n, c in wanted if fb.cooling(n, getattr(c, "fb_model", None)) > 0]
+            tried.update(n for n, _ in cooling)
             eligible = [
-                (name, call) for name, call in chain
-                if active in ("auto", name) and self._circuit_allows(name)
+                (name, call) for name, call in wanted
+                if (name, call) not in cooling and self._circuit_allows(name)
             ]
+            local_done: list = []
+            if wanted and len(cooling) == len(wanted) and not img_path:
+                logger.info("[Fallback] every cloud provider is cooling down; using the local model")
+                local = self._local_fallback(prompt, sys_p, max_tokens, history, validate, skip_local, active, accept, local_done)
+                if local is not None:
+                    return local
             hedge_delay = float(getattr(Config, "HEDGE_DELAY", 2.5))
             if active == "auto" and hedge_delay > 0 and len(eligible) >= 2 and not img_path:
                 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -788,6 +907,11 @@ class Brain:
                         return resp
                 except Exception as _e:
                     logging.debug("[core/brain.py] provider manager failed: %s: %s", type(_e).__name__, _e)
+            if wanted and not img_path and all(fb.cooling(n, getattr(c, "fb_model", None)) > 0 for n, c in wanted):
+                # every cloud model just hit a rate limit / outage: the local model answers instead
+                local = self._local_fallback(prompt, sys_p, max_tokens, history, validate, skip_local, active, accept, local_done)
+                if local is not None:
+                    return local
             if img_path:
                 # Never answer an image question with text-only guesses or a web search.
                 return _Uncacheable(VISION_UNAVAILABLE_MSG)
@@ -809,6 +933,19 @@ class Brain:
         if accept(ollama_res):
             return ollama_res
         return self._final_failure(prompt, online, validate, invalid)
+
+    def _local_fallback(self, prompt, sys_p, max_tokens, history, validate, skip_local, active, accept, done: list):
+        """Local Ollama (core/inference/ollama.py) standing in while every cloud model cools down. Once per ask."""
+        if done or skip_local or self._local_first_enabled(active):
+            return None                         # local-first already asked it (or the caller did) this turn
+        done.append(True)
+        timeout = (float(getattr(Config, "LOCAL_JSON_TIMEOUT", 6.0)) if validate is not None
+                   else float(getattr(Config, "LOCAL_LLM_TIMEOUT", 30.0)))
+        local = self._ask_local_engine(prompt, sys_p, max_tokens, history, timeout=timeout)
+        if accept(local):
+            self._fallback().local_fallback_used += 1
+            return local
+        return None
 
     def _final_failure(self, prompt: str, online: bool, validate, invalid: list[str]) -> str:
         """Everything failed. The result is flagged uncacheable so the failure is never replayed."""
@@ -871,9 +1008,12 @@ class Brain:
         sys_p = system_override or self.system_prompt
         active = self._active_provider()
         messages = self._build_messages(sys_p, prompt, history)
+        cloud_messages = _strip_messages(messages)          # no credentials in a cloud prompt
         local_model = getattr(Config, "OLLAMA_MODEL", None) or "llama3.2:3b"
         sources: list[tuple[str, object]] = []
         local_listed = False
+        fb = self._fallback()
+        stream_models: dict[str, str] = {}
 
         def _local():
             return self._ollama_chat_stream(local_model, messages)
@@ -888,14 +1028,21 @@ class Brain:
                 ("deepseek", getattr(self, "deepseek_client", None), getattr(Config, 'DEEPSEEK_MODEL', 'deepseek-chat')),
                 ("mistral", getattr(self, "mistral_client", None), getattr(Config, 'MISTRAL_MODEL', 'mistral-small-latest')),
             ):
-                if client and active in ("auto", name) and self._circuit_allows(name):
-                    sources.append((name, lambda n=name, c=client, m=model: self._stream_chat(n, c, m, messages, max_tokens)))
+                if client and active in ("auto", name) and self._circuit_allows(name) and fb.cooling(name, model) <= 0:
+                    stream_models[name] = model
+                    sources.append((name, lambda n=name, c=client, m=model: self._stream_chat(n, c, m, cloud_messages, max_tokens)))
         if not local_listed and active in ("auto", "ollama") and self._ollama_available():
             sources.append(("ollama", _local))
             local_listed = True
 
         yielded = False
         for name, make in sources:
+            if name != "ollama":
+                admitted, why = fb.admit(name, stream_models.get(name))
+                if not admitted:
+                    fb.take_skipped(name)
+                    logger.info("[Fallback] skipping %s stream: %s", name, why)
+                    continue
             try:
                 for delta in make():
                     yielded = True
@@ -905,12 +1052,14 @@ class Brain:
                 logger.warning("[%s Stream Error]: %s", name, _safe(e))
                 if name != "ollama":
                     self._report(name, False, str(e))
+                    self._cloud_failed(name, stream_models.get(name, ""), e)
                 if yielded:
                     return  # partial answer already delivered: stop cleanly, no duplicate fallback
                 continue
             if yielded:
                 if name != "ollama":
                     self._report(name, True)
+                    fb.succeeded(name, stream_models.get(name, ""))
                 return
         # Nothing streamed: run the non-streaming chain (skip local if it was already tried).
         reply = self.ask(prompt, system_override=system_override, use_rag=use_rag, max_tokens=max_tokens,

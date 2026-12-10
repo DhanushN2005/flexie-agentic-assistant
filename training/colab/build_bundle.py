@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = [
-    "training/train_qwen.py", "training/qwen_predict.py", "training/laya_eval.py", "training/laya_schema.py", "training/laya_data.py",
+    "training/train_qwen.py", "training/laya_staged.py", "training/hf_sync.py", "training/qwen_predict.py", "training/laya_eval.py", "training/laya_schema.py", "training/laya_data.py",
     "evals/tasks/hard_eval.jsonl", "evals/tasks/paraphrase.jsonl",
 ]
 

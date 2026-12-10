@@ -32,3 +32,19 @@ def _laya_off_by_default(monkeypatch):
     """Laya runs as a localhost sidecar; tests of everything else must not depend on it. Decision tests opt in."""
     monkeypatch.setenv("FLEXIE_LAYA", "off")
     monkeypatch.setenv("FLEXIE_TRANSLATOR", "off")
+
+
+@pytest.fixture(autouse=True)
+def _keyword_index_in_tmp(tmp_path_factory, monkeypatch):
+    """Hybrid search keeps a keyword index next to the memory; tests must never write the real one."""
+    monkeypatch.setenv("FLEXIE_KEYWORD_INDEX_DB", str(tmp_path_factory.mktemp("kw") / "kw.db"))
+
+
+@pytest.fixture(autouse=True)
+def _security_files_in_tmp(tmp_path_factory, monkeypatch):
+    """The audit log and key vault (core/security) must never touch the real data files. The subprocess sandbox is
+    off by default because many tests replace subprocess.run with fakes; sandbox tests opt in with FLEXIE_SANDBOX=1."""
+    sec = tmp_path_factory.mktemp("security")
+    monkeypatch.setenv("FLEXIE_AUDIT_LOG", str(sec / "flexie_audit.jsonl"))
+    monkeypatch.setenv("FLEXIE_VAULT_PATH", str(sec / "flexie_vault.bin"))
+    monkeypatch.setenv("FLEXIE_SANDBOX", "0")

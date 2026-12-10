@@ -95,3 +95,36 @@ logs/mobile_access.log
 training/data/
 training/out/
 training/data_private/
+
+# short-lived conversation state (email draft, pending questions); contains private text
+flexie_session_state.json
+flexie_session_state.json.tmp
+
+# calendar / digest / proactive features: Google OAuth client + token (secrets), local calendar, VIP list, alert state
+google_credentials.json
+google_calendar_token.json
+flexie_calendar.ics
+flexie_calendar.ics.tmp
+flexie_vip.json
+flexie_vip.json.tmp
+flexie_proactive.json
+flexie_proactive.json.tmp
+
+# Feature data: personal data (schedules, memory keyword index, notes index, monitors, feeds, approvals, perf)
+flexie_schedule.json
+flexie_schedule.json.tmp
+flexie_keyword_index.db
+flexie_notes_index.db
+flexie_monitors.json
+flexie_feeds.json
+flexie_approvals.json
+flexie_perf.jsonl
+flexie_perf.jsonl.*
+training/data_candidates/
+
+# Flexie security: encrypted key vault, hash-chained audit log (core/security)
+flexie_vault.bin
+flexie_audit.jsonl
+flexie_audit.*.jsonl
+.env.bak
+.env.bak.*

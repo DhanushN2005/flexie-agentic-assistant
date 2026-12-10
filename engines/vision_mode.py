@@ -33,6 +33,5 @@ class VisionMode:
         """Why vision mode cannot open (None = it can)."""
         missing = self.missing_files()
         if missing:
-            return ("The orb files are missing (" + ", ".join(missing) + "). "
-                    "Rebuild them with 'npm install && npm run build' in interface/orb.")
+            return ("The 3D orb view has been removed from Flexie. To look at your screen, say 'check my screen'.")
         return None

@@ -111,11 +111,10 @@ class TestBrowserAndCommTools:
         mock_orch.email.reply_email.return_value = "Successfully sent email to mentor@example.com."
         mock_orch.speak = MagicMock()
 
-        res = handle_comm(mock_orch, "reply to email saying sounds good see you then")
+        # Audit fix: a reply is never sent straight away; it goes to the mail handler, which stages a draft.
+        from unittest.mock import patch
+        with patch("core.handlers.mail.handle_mail_reply", return_value=True) as staged:
+            res = handle_comm(mock_orch, "reply to email saying sounds good see you then")
         assert res is True
-        mock_orch.email.reply_email.assert_called_once_with(
-            "mentor@example.com",
-            "sounds good see you then",
-            subject="Review",
-        )
-        mock_orch.speak.assert_called_with("Successfully sent email to mentor@example.com.")
+        staged.assert_called_once()
+        mock_orch.email.reply_email.assert_not_called()

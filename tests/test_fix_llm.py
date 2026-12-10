@@ -529,7 +529,8 @@ def test_gemini_lazy_and_always_sends_system_instruction(monkeypatch):
     b._gemini_enabled = True
     assert b.gemini_new_client is None                       # nothing built until first use
     assert b.ask("hello gemini", system_override=None) == "gemini says hi"
-    assert captured["config"]["system_instruction"] == "sys"  # the DEFAULT prompt is sent too (LM-9)
+    # the DEFAULT prompt is sent too (LM-9), followed by the local date/time line (core/sessions/time_context.py)
+    assert captured["config"]["system_instruction"].startswith("sys\n\nCurrent local date and time: ")
     assert captured["http_options"] == ("http", 15000)        # explicit timeout (ms); Gemini needs >= 10 s, clamped up to 15 s
     b._cache.clear()
     b.ask("another one", system_override="custom persona", max_tokens=33)

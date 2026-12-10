@@ -107,13 +107,24 @@ def _register_bridge_cleanup():
         _BRIDGE_CLEANUP_REGISTERED = True
 
 
+def _open_safe_link(url):
+    """Open a clicked link only when it is http(s); file:, ms-msdt:, search-ms: and the rest are ignored."""
+    try:
+        if url.scheme().lower() in ("http", "https"):
+            webbrowser.open(url.toString())
+        else:
+            logging.warning("blocked a %s: link in assistant text", url.scheme())
+    except Exception as _e:  # noqa: BLE001
+        logging.debug("[ui:link] %s", _e)
+
+
 class HotkeyListener(QThread):
     hotkey_signal = pyqtSignal()
     def run(self):
         user32 = ctypes.windll.user32
-        # Register Ctrl+F (MOD_CONTROL=0x0002, VK_F=0x46)
+        # Ctrl+Alt+F (MOD_CONTROL|MOD_ALT = 0x0003, VK_F=0x46). Plain Ctrl+F took Find away from every other app.
         # Using ID 99 to avoid collisions
-        if not user32.RegisterHotKey(None, 99, 0x0002, 0x46):
+        if not user32.RegisterHotKey(None, 99, 0x0003, 0x46):
             return
 
         try:
@@ -753,7 +764,9 @@ class ControlPopup(QWidget):
 
         # Copilot-style Result Area
         self.result_area = QTextBrowser()
-        self.result_area.setOpenExternalLinks(True)
+        self.result_area.setOpenExternalLinks(False)      # assistant text can carry links from web pages or mail
+        self.result_area.setOpenLinks(False)
+        self.result_area.anchorClicked.connect(_open_safe_link)
         self.result_area.setReadOnly(True)
         self.result_area.hide()
         self.result_area.setStyleSheet("""
@@ -2278,8 +2291,21 @@ class FlexieUI(QWidget):
         else:
             self.mail_badge.hide()
 
+    def _close_approval_popup(self, outcome: str = ""):
+        """Close the approval card without sending anything back (voice or another screen already answered)."""
+        dlg = getattr(self, "_approval_dialog", None)
+        self._approval_dialog = None
+        self._pending_approval_id = None
+        if dlg is not None:
+            try:
+                dlg._answered = True
+                dlg.close()
+                dlg.deleteLater()
+            except Exception as _e:  # noqa: BLE001
+                logging.debug("[ui:approval close] %s", _e)
+
     def _show_approval_popup(self, value):
-        """Modal popup asking the user to approve/reject a permission request."""
+        """Non-blocking approval card. A voice 'yes' or 'cancel' closes it (APPROVAL_RESOLVED); buttons still work."""
         try:
             import json
             data = json.loads(value)
@@ -2288,21 +2314,69 @@ class FlexieUI(QWidget):
         except Exception:
             action = str(value)
             req_id = None
+        self._close_approval_popup()
         self._pending_approval_id = req_id
-        box = QMessageBox(self)
-        box.setWindowTitle("Permission Required")
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setText(f"Flexie wants to:\n{action}")
-        box.setInformativeText("Approve to proceed, or reject to cancel.")
-        approve_btn = box.addButton("Approve", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Reject", QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        if box.clickedButton() == approve_btn:
-            cmd = f"APPROVE:{req_id}" if req_id else "APPROVE"
-            self._send_udp(cmd)
-        else:
-            cmd = f"REJECT:{req_id}" if req_id else "CANCEL"
-            self._send_udp(cmd)
+        dlg = QDialog(None)                               # top-level: the HUD collapsing its panel never closes it
+        dlg._answered = False
+        dlg.setWindowTitle("Flexie needs your OK")
+        dlg.setModal(False)
+        dlg.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        dlg.setMinimumWidth(380)
+        dlg.setStyleSheet(
+            "QDialog { background: #12161F; border: 1px solid #2B3550; border-radius: 14px; }"
+            "QLabel#Head { color: #FFB020; font-size: 12px; font-weight: 700; letter-spacing: 2px; }"
+            "QLabel#Action { color: #F2F5FA; font-size: 15px; font-weight: 600; padding: 10px 12px; "
+            "background: #1B2130; border-radius: 10px; }"
+            "QLabel#Hint { color: #8A94AA; font-size: 11px; }"
+            "QPushButton { border: none; border-radius: 10px; padding: 11px 18px; font-size: 13px; font-weight: 700; }"
+            "QPushButton#Approve { background: #1FBF75; color: #06210F; }"
+            "QPushButton#Approve:hover { background: #2BD98A; }"
+            "QPushButton#Reject { background: #2A2F3D; color: #FF6B6B; border: 1px solid #5A2E34; }"
+            "QPushButton#Reject:hover { background: #3A2428; }"
+        )
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+        head = QLabel("PERMISSION NEEDED")
+        head.setObjectName("Head")
+        act = QLabel(str(action))
+        act.setObjectName("Action")
+        act.setWordWrap(True)
+        hint = QLabel("Say \"yes\" or \"cancel\", or tap a button.")
+        hint.setObjectName("Hint")
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        reject = QPushButton("Cancel")
+        reject.setObjectName("Reject")
+        approve = QPushButton("Approve")
+        approve.setObjectName("Approve")
+        row.addWidget(reject)
+        row.addWidget(approve)
+        lay.addWidget(head)
+        lay.addWidget(act)
+        lay.addWidget(hint)
+        lay.addLayout(row)
+
+        def _answer(ok: bool):
+            if dlg._answered:
+                return
+            dlg._answered = True
+            if ok:
+                self._send_udp(f"APPROVE:{req_id}" if req_id else "APPROVE")
+            else:
+                self._send_udp(f"REJECT:{req_id}" if req_id else "CANCEL")
+            self._approval_dialog = None
+            dlg.close()
+            dlg.deleteLater()
+
+        approve.clicked.connect(lambda: _answer(True))
+        reject.clicked.connect(lambda: _answer(False))
+        # closing with the X counts as "cancel" unless something else already answered
+        dlg.rejected.connect(lambda: _answer(False))
+        self._approval_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _process_udp(self):
         """Drain pending datagrams. Each one is verified (signed with the per-run
@@ -2357,6 +2431,7 @@ class FlexieUI(QWidget):
                 elif tag == "APPROVAL_REQUEST":
                     self._show_approval_popup(val)
                 elif tag == "APPROVAL_RESOLVED":
+                    self._close_approval_popup(val)
                     self.panel.status_label.setText(f"APPROVAL: {val.upper()}")
                 elif tag == "MAIL_COUNT":
                     self.set_mail_badge(val.strip())
@@ -2392,10 +2467,15 @@ class FlexieUI(QWidget):
             # Calculate required height and ideal width
             doc.setTextWidth(550) # Max internal text width
             ideal_w = int(doc.idealWidth()) + 50
-            h = int(doc.size().height()) + 30
-
-            self.panel.result_area.setFixedHeight(min(500, max(50, h)))
             self.panel.result_area.setMinimumWidth(min(600, max(300, ideal_w)))
+            # Measure the height at the width the text will REALLY wrap at (the visible viewport, not a fixed 550):
+            # at a narrower width the text needs more lines, and a height computed for 550 left only one line visible.
+            real_w = self.panel.result_area.viewport().width()
+            doc.setTextWidth(real_w if real_w > 100 else min(550, ideal_w))
+            h = int(doc.size().height()) + 40            # + padding (15 top and bottom) + border
+
+            self.panel.result_area.setFixedHeight(min(500, max(80, h)))
+            self.panel.result_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         else:
             self.panel.result_area.setFixedHeight(0)
 
@@ -2406,6 +2486,9 @@ class FlexieUI(QWidget):
         # 3. Smooth resize the panel horizontally and vertically
         self.panel.setFixedHeight(hint.height() + 25)
         self.panel.setFixedWidth(max(340, hint.width() + 20))
+        if not getattr(self, "_reflow_again", False):     # the width only settles after the resize above: measure once more
+            self._reflow_again = True
+            QTimer.singleShot(120, lambda: (self._reflow_ui(), setattr(self, "_reflow_again", False)))
 
     def _update_stats(self):
         if self.panel.isVisible():

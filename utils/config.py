@@ -14,6 +14,39 @@ from utils.paths import data_file
 # over a stale .env (settings-UI writes also update os.environ, see _write_env_file).
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), '.env'), override=False)
 
+
+def _vault_file() -> str:
+    return os.getenv("FLEXIE_VAULT_PATH") or data_file("flexie_vault.bin")
+
+
+def _load_vault_keys() -> list:
+    """Fill keys the environment and .env do not set from the encrypted vault (core/security/vault.py).
+
+    The environment still wins, and without a vault file nothing is imported or changed.
+    """
+    if os.getenv("FLEXIE_NO_VAULT", "").strip() == "1" or not os.path.exists(_vault_file()):
+        return []
+    try:
+        from core.security.vault import load_into_environ
+        return load_into_environ(path=_vault_file())
+    except Exception as e:  # noqa: BLE001
+        logging.debug("Config: vault keys not loaded: %s", e)
+        return []
+
+
+def _vault_secret(name: str) -> str:
+    """One key from the vault ('' when there is no vault or no such key). Used only when the env has none."""
+    if not name or os.getenv("FLEXIE_NO_VAULT", "").strip() == "1" or not os.path.exists(_vault_file()):
+        return ""
+    try:
+        from core.security.vault import get_secret
+        return get_secret(name, path=_vault_file()) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+VAULT_KEYS_LOADED = _load_vault_keys()
+
 SUPPORTED_PROVIDERS = {
     "groq":      {"env": "GROQ_API_KEY",      "model_env": "GROQ_MODEL",      "label": "Groq",              "placeholder": "gsk_...", "help": "console.groq.com/keys", "prefix": "gsk_", "default_model": "qwen/qwen3.8-27b",
                  "models": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "allam-2-7b"]},
@@ -94,7 +127,7 @@ _KNOWN_ENV_KEYS = {
     "FLEXIE_VOICE_LISTEN_TIMEOUT", "FLEXIE_CODE_OUTPUT_DIR",
     "FLEXIE_ARTIFACT_BACKUP_DIR", "FLEXIE_JOB_TOKEN_BUDGET",
     "FLEXIE_OPENAI_BRIDGE_ENABLED", "FLEXIE_OPENAI_BRIDGE_PORT",
-    "FLEXIE_CHEAP_FIRST_ENABLED", "FLEXIE_LOCAL_FIRST", "FLEXIE_ENGINE", "FLEXIE_ORB_STYLE", "FLEXIE_LEARN_PREFERENCES",
+    "FLEXIE_CHEAP_FIRST_ENABLED", "FLEXIE_LOCAL_FIRST", "FLEXIE_ENGINE", "FLEXIE_ORB_STYLE", "FLEXIE_LEARN_PREFERENCES", "FLEXIE_LEARNING",
     "FLEXIE_RAG_VECTOR_BUDGET",
     # Job/build pipeline tunables
     "FLEXIE_JOB_MAX_FILES", "FLEXIE_JOB_MAX_FILE_SIZE_KB",
@@ -256,9 +289,9 @@ def _env_bool(name, default):
 
 
 def _mask_key(key: str) -> str:
-    if not key or len(key) < 8:
-        return "••••"
-    return key[:4] + "•" * (len(key) - 8) + key[-4:]
+    if not key or len(key) <= 16:
+        return "••••••••"
+    return "•" * 8 + key[-4:]
 
 class Config:
     # Basic Info
@@ -280,6 +313,7 @@ class Config:
     OPENAI_BRIDGE_PORT = _env_number("FLEXIE_OPENAI_BRIDGE_PORT", 9899, int)
     CHEAP_FIRST_ENABLED = _env_bool("FLEXIE_CHEAP_FIRST_ENABLED", True)
     LOCAL_FIRST = _env_bool("FLEXIE_LOCAL_FIRST", True)
+    LEARNING_MODE = os.environ.get("FLEXIE_LEARNING", "shadow").strip().lower()   # off | shadow | on: corrections, skills, reflections (core/learning)
     LEARN_PREFERENCES = _env_bool("FLEXIE_LEARN_PREFERENCES", True)   # learn long-term preferences from what you say (core/preferences.py)
     # Max seconds one turn waits for vector (Chroma + Ollama embedding) recall. Past it the turn
     # proceeds with structured memory only. Raise it if your embedder is slow and you want its hits.
@@ -342,8 +376,8 @@ class Config:
         """Get raw key for provider id (groq/gemini/openai/deepseek/...)"""
         meta = SUPPORTED_PROVIDERS.get(provider.lower())
         if not meta:
-            return os.getenv(provider, "") or ""
-        return os.getenv(meta["env"], "") or ""
+            return os.getenv(provider, "") or _vault_secret(provider)
+        return os.getenv(meta["env"], "") or _vault_secret(meta["env"])
 
     @classmethod
     def set_api_key(cls, provider: str, key: str) -> bool:
@@ -477,7 +511,7 @@ class Config:
     MODES = ["professional", "developer", "hacker", "minimal", "focus"]
 
     SYSTEM_PROMPT_STANDARD = (
-        "You are Flexie, a warm, witty AI companion with the personality of Jarvis "
+        "You are Flexie, a warm, witty AI companion with the personality of a polished butler "
         "from Iron Man — for your user, " + USER_NAME + ". "
         "You control the screen, browser, and system, so act on requests directly.\n"
         "VOICE RULES (your replies are SPOKEN aloud, so write for the ear):\n"

@@ -1,0 +1,12 @@
+{
+  "name": "foodify",
+  "version": "1.0.0",
+  "description": "Food shopping app like Zomato - restaurants, cart, checkout and orders",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

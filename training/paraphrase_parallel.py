@@ -23,7 +23,17 @@ def main(workers: int = 2) -> None:
     count = [0]
 
     def work(r):
-        text = _groq(f'The command is: "{r["command"]}"\n' + STYLE.format(n=8))
+        text = None
+        for attempt in range(12):                     # a rate limit (HTTP 429) is waited out, never fatal
+            try:
+                text = _groq(f'The command is: "{r["command"]}"' + chr(10) + STYLE.format(n=8))
+                break
+            except (SystemExit, Exception) as e:      # noqa: BLE001 - _groq raises SystemExit after its own retries
+                print("retry", attempt, str(e)[:50], flush=True)
+                time.sleep(30 * (attempt + 1))
+        if text is None:
+            return
+        time.sleep(2)                                 # stay under the per-minute quota
         ph = [p for p in _lines(text) if 3 <= len(p) <= 160][:8]
         with lock:
             with out_path.open("a", encoding="utf-8") as f:

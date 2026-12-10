@@ -12,6 +12,26 @@ from core.task_classifier import TaskState
 from engines.system import SystemCtrl
 
 
+def _turn_tainted(orch) -> bool:
+    try:
+        from core.learning import policy
+        return policy.is_tainted(orch)
+    except Exception:  # noqa: BLE001 - when in doubt, do not learn
+        return True
+
+
+def _learn_failure(orch, intent) -> None:
+    lr = getattr(orch, "learning", None)
+    if lr is not None and intent:
+        replies = getattr(orch, "_cmd_replies", None) or []
+        lr.on_step_failed(str(intent), str(replies[-1]) if replies else "")
+
+
+def _learn_success(orch, intent) -> None:
+    lr = getattr(orch, "learning", None)
+    if lr is not None and intent:
+        lr.on_step_ok(str(intent))
+
 class WorkflowExecutor:
     """Executes multi-step workflows with state snapshots, verification, and self-healing recovery.
 
@@ -371,8 +391,9 @@ class WorkflowExecutor:
                 if task_state == TaskState.FAILED and action_failed:
                     orch.speak(f"Step {idx + 1} did not work. I'll try another way at the end.")
                     orch.logger.warning(f"[Workflow {workflow_id}] Step {idx + 1}/{total_steps} FAILED (action).")
-                    if learnable:
+                    if learnable and not _turn_tainted(orch):
                         orch.adaptive_router.record_route(clean_step, step_intent, False)  # FIX 5: intent, not clean_step
+                    _learn_failure(orch, step_intent)
                     failed_steps.append(clean_step)
                 elif task_state == TaskState.FAILED:
                     # The action ran without error; only the heuristic check was inconclusive.
@@ -384,8 +405,9 @@ class WorkflowExecutor:
                     completed_count += 1
                     orch.logger.info(f"[COMPLETE] {clean_step}")
                     orch.logger.info(f"[Workflow {workflow_id}] Step {idx + 1}/{total_steps} COMPLETED in {step_duration:.2f}s.")
-                    if learnable:  # only learn routes from steps that really succeeded and were confirmed
+                    if learnable and not _turn_tainted(orch):  # only learn routes from steps that really succeeded, were confirmed, and saw no untrusted content
                         orch.adaptive_router.record_route(clean_step, step_intent, True)   # FIX 5: intent, not clean_step
+                        _learn_success(orch, step_intent)
 
                 # FIX 13: Emit structured step result entry
                 self.log_step_result(
@@ -423,6 +445,9 @@ class WorkflowExecutor:
             problems = len(failed_steps) + len(unconfirmed_steps)
             if problems == 0 and completed_count:
                 orch.speak(f"Done. All {completed_count} steps completed.")
+                lr = getattr(orch, "learning", None)
+                if lr is not None:
+                    lr.offer_skill(list(steps), getattr(orch, "_last_user_cmd", ""), True)   # asks once; saved only on a clear yes
             elif completed_count or problems:
                 orch.speak(f"Finished {completed_count} of {total_steps} steps"
                            f"{f'; {len(failed_steps)} did not work' if failed_steps else ''}"

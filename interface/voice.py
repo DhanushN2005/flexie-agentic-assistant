@@ -10,6 +10,7 @@ import time
 
 import speech_recognition as sr
 
+from interface import offline_speech
 from utils.config import Config
 from utils.helpers import is_online
 
@@ -145,6 +146,8 @@ class VoiceInterface:
     _udp_lock = threading.Lock()
     _ui_ports_cache = ([9886], 0.0)
     _mic_ready = None
+    _kokoro_disabled = False
+    _kokoro_fail_count = 0
 
     def __init__(self):
         self.recognizer = sr.Recognizer()
@@ -196,6 +199,13 @@ class VoiceInterface:
             print(f" - TTS: Edge neural (natural) | voice: {self.EDGE_VOICE}")
         else:
             print(" - TTS: Windows SAPI (offline fallback)")
+        if offline_speech.kokoro_available():
+            print(f" - Offline neural TTS: Kokoro | voice: {offline_speech.kokoro_voice()}"
+                  + (" (preferred: FLEXIE_TTS=local)" if offline_speech.tts_local_preferred() else ""))
+        if offline_speech.stt_local_only():
+            print(f" - STT: local only (FLEXIE_STT=local) | faster-whisper {offline_speech.whisper_model_name()}")
+            # Load the model now, off the startup path, so the first command is not slow.
+            offline_speech.preload_in_background()
 
         # Start speech thread
         self.speech_thread = threading.Thread(target=self._speech_worker, daemon=True)
@@ -232,12 +242,12 @@ class VoiceInterface:
     # ------------------------------------------------------------------
     # Voice selection (env-overridable):
     #   FLEXIE_VOICE   — Edge neural voice name. Defaults to a warm British
-    #                    male, the closest free match to a Jarvis-style butler.
+    #                    male, the closest free match to a polished butler voice.
     #   FLEXIE_TTS_MODE — "neural" (default) | "sapi" (offline robotic fallback)
     EDGE_VOICE = os.getenv("FLEXIE_VOICE", "en-GB-RyanNeural")
 
     def _speak_neural(self, text: str) -> SpeakResult:
-        """Speak via Edge neural TTS (natural, Jarvis-grade).
+        """Speak via Edge neural TTS (natural, high quality).
 
         Streams audio chunks from edge-tts into an in-memory buffer and plays
         the first chunk as soon as it arrives, cutting perceived latency by
@@ -346,6 +356,80 @@ class VoiceInterface:
             self._active_speech_proc = None
             return SpeakResult.FAILED
 
+    def _kokoro_usable(self) -> bool:
+        """Kokoro (kokoro-onnx + both model files) is present and has not been disabled for this session."""
+        if self._kokoro_disabled:
+            return False
+        try:
+            return offline_speech.kokoro_available()
+        except Exception as _e:  # noqa: BLE001
+            logging.debug("[interface/voice.py] kokoro probe failed: %s: %s", type(_e).__name__, _e)
+            return False
+
+    def _speak_kokoro(self, text: str) -> SpeakResult:
+        """Offline neural voice via Kokoro (ONNX). Plays through the same pygame path as edge-tts, so stop()
+        and barge-in interrupt it the same way. SPOKEN / INTERRUPTED (no fallback) / FAILED (fall back)."""
+        try:
+            import pygame
+        except Exception as e:
+            logging.info(f"TTS [Kokoro]: pygame unavailable ({e})")
+            return SpeakResult.FAILED
+
+        self._playing_gen = self._gen
+        fd, tmp_path = tempfile.mkstemp(prefix="flexie_kokoro_", suffix=".wav")
+        os.close(fd)
+        try:
+            if not offline_speech.synthesize_to_wav(text, tmp_path):
+                return SpeakResult.FAILED
+            if self._interrupted():          # stop() arrived while synthesising: say nothing
+                return SpeakResult.INTERRUPTED
+
+            if not pygame.mixer.get_init():
+                pygame.mixer.init()
+            pygame.mixer.music.load(tmp_path)
+            pygame.mixer.music.play()
+
+            self._active_music_channel = True
+            while pygame.mixer.music.get_busy():
+                if self._interrupted():
+                    logging.info("TTS [Kokoro]: interruption detected — stopping playback")
+                    pygame.mixer.music.stop()
+                    self._active_music_channel = False
+                    return SpeakResult.INTERRUPTED
+                time.sleep(0.02)
+
+            self._active_music_channel = False
+            return SpeakResult.SPOKEN
+        except Exception as e:
+            logging.warning(f"TTS [Kokoro]: synthesis/playback failed: {e}")
+            self._active_music_channel = False
+            try:
+                pygame.mixer.music.stop()
+            except Exception as _e:
+                logging.debug("[interface/voice.py] Swallowed exception: %s: %s", type(_e).__name__, _e)
+        finally:
+            try:
+                pygame.mixer.music.unload()  # release the file handle so the temp wav can be removed
+            except Exception as _e:
+                logging.debug("[interface/voice.py] Swallowed exception: %s: %s", type(_e).__name__, _e)
+            try:
+                os.remove(tmp_path)
+            except OSError as _e:
+                logging.debug("[interface/voice.py] Swallowed exception: %s: %s", type(_e).__name__, _e)
+        return SpeakResult.FAILED
+
+    def _speak_kokoro_tracked(self, text: str) -> SpeakResult:
+        """_speak_kokoro plus a failure streak: after 3 consecutive failures Kokoro is skipped this session."""
+        result = self._speak_kokoro(text)
+        if result == SpeakResult.FAILED:
+            self._kokoro_fail_count = self._kokoro_fail_count + 1
+            if self._kokoro_fail_count >= 3:
+                self._kokoro_disabled = True
+                logging.warning("TTS [Kokoro]: disabled after 3 consecutive failures")
+        elif result == SpeakResult.SPOKEN:
+            self._kokoro_fail_count = 0
+        return result
+
     def _speech_worker(self):
 
         """Dedicated thread for TTS that uses highly robust, out-of-process speech."""
@@ -372,8 +456,15 @@ class VoiceInterface:
                     # Neural-first with automatic offline fallback ONLY on failure; a
                     # user interruption must never replay the sentence in SAPI.
                     result = SpeakResult.FAILED
+                    # Kokoro (offline neural) is only considered when it is fully installed; without it the
+                    # chain below is exactly edge-tts -> SAPI as before.
+                    kokoro_ok = self._kokoro_usable()
+                    kokoro_first = kokoro_ok and offline_speech.tts_local_preferred()
+                    if kokoro_first:
+                        result = self._speak_kokoro_tracked(text)
                     use_neural = (
-                        self.speech_mode == "neural"
+                        not kokoro_first
+                        and self.speech_mode == "neural"
                         and not self._neural_disabled
                         and is_online()
                     )
@@ -388,6 +479,12 @@ class VoiceInterface:
                                 )
                         elif result == SpeakResult.SPOKEN:
                             self._neural_fail_count = 0
+                    # edge-tts offline / failed / not installed: offline neural voice before robotic SAPI.
+                    # An explicit FLEXIE_TTS_MODE=sapi choice is respected (unless FLEXIE_TTS=local).
+                    if (result == SpeakResult.FAILED and gen == self._gen and kokoro_ok and not kokoro_first
+                            and self._kokoro_usable()
+                            and os.getenv("FLEXIE_TTS_MODE", "neural").lower() != "sapi"):
+                        result = self._speak_kokoro_tracked(text)
                     if result == SpeakResult.FAILED and gen == self._gen:
                         result = self._speak_sapi(text)
                         if result == SpeakResult.FAILED:
@@ -456,7 +553,7 @@ class VoiceInterface:
         # Batch sentences: flush when the pending chunk reaches 2 sentences
         # (or 200 chars), giving natural pacing with low latency. Items carry the
         # generation current AFTER any stop() above, so the new reply survives it.
-        sentences = [x.strip() for x in re.split(r'(?<=[.!?])\s+', text) if x.strip()]
+        sentences = [x.strip() for x in re.split(r'(?<=[!?])\s+|(?<=[^\d\s][.])\s+', text) if x.strip()]
         with self._buffer_lock:
             gen = self._gen
             for sentence in sentences:
@@ -770,8 +867,9 @@ class VoiceInterface:
 
                         # Dynamic partial recognition in background thread to achieve streaming feel
                         buf_len = len(audio_buffer)
+                        # FLEXIE_STT=local: no Google partials either (audio never leaves the machine).
                         if (buf_len > (sample_rate * sample_width * 1.8) and (time.time() - last_partial_time > 1.5)
-                                and not self._asr_inflight):
+                                and not self._asr_inflight and not offline_speech.stt_local_only()):
                             last_partial_time = time.time()
                             self._asr_inflight = True
                             def run_partial_asr(buf_slice, rate=sample_rate, width=sample_width):
@@ -831,7 +929,11 @@ class VoiceInterface:
 
                 except Exception as stream_err:
                     err_count += 1
+                    wait_elapsed += 0.2 + chunk_seconds              # failed reads count against the timeout too
                     logging.warning(f"VAD persistent stream read error ({err_count}): {stream_err}")
+                    if not speech_started and wait_elapsed >= max_wait_time:
+                        logging.error("VAD: microphone keeps failing; giving up on this listen.")
+                        return ""
                     if err_count >= 5:
                         logging.error("VAD: Serial stream read failures detected. Re-instantiating mic stream context...")
                         try:
@@ -866,33 +968,28 @@ class VoiceInterface:
 
             elapsed_latency = time.time() - start_time
 
-            # External audio playing (e.g. YouTube) — VAD triggered on media, not voice
-            if getattr(self, 'suppress_asr', False):
-                logging.info("VAD [Suppressed]: suppress_asr=True (media playing). Discarding buffer.")
-                audio_buffer.clear()
-                speech_started = False
-                silence_start_time = None
-                active_speech_duration = 0.0
-                onset_run = 0
-                self.send_to_ui("STATE", "IDLE")
-                return ""
-
-            logging.info(f"VAD [Timing]: Total buffer capture time: {elapsed_latency:.2f}s. Invoking Google ASR.")
+            local_stt = offline_speech.stt_local_only()
+            logging.info(f"VAD [Timing]: Total buffer capture time: {elapsed_latency:.2f}s. "
+                         + ("Invoking local ASR (FLEXIE_STT=local)." if local_stt else "Invoking Google ASR."))
             self.send_to_ui("STATE", "THINKING")
 
             # ASR recognition call
             audio_data = sr.AudioData(bytes(audio_buffer), sample_rate, sample_width)
 
             recognized_text = ""
-            # Rate-limit guard: don't hammer Google more than once per second
-            now = time.time()
-            last_asr = getattr(self, "_last_asr_ts", 0)
-            if now - last_asr < 1.0:
-                time.sleep(1.0 - (now - last_asr))
-            self._last_asr_ts = time.time()
+            if not local_stt:
+                # Rate-limit guard: don't hammer Google more than once per second
+                now = time.time()
+                last_asr = getattr(self, "_last_asr_ts", 0)
+                if now - last_asr < 1.0:
+                    time.sleep(1.0 - (now - last_asr))
+                self._last_asr_ts = time.time()
 
             self.recognizer.operation_timeout = 8   # bound the Google call; lock is released by `with`
-            if is_online():
+            if local_stt:
+                # "Never send audio to Google": on-device tiers only (faster-whisper first).
+                recognized_text = self._recognize_offline(audio_data, bytes(audio_buffer), sample_rate)
+            elif is_online():
                 try:
                     with self._asr_lock:
                         text = self.recognizer.recognize_google(audio_data, language=self.lang)
@@ -917,12 +1014,31 @@ class VoiceInterface:
             else:
                 self._asr_fail_count = 0
 
+            # Media is playing: still listen (the old behaviour dropped every word), but only accept speech that
+            # is addressed to Flexie or is a short control command. Song lyrics are discarded.
+            if recognized_text and getattr(self, "suppress_asr", False) and not self._is_command_while_media(recognized_text):
+                logging.info(f"VAD [Media filter]: ignoring '{recognized_text}' (not addressed to Flexie)")
+                self.send_to_ui("STATE", "IDLE")
+                return ""
+
             self.send_to_ui("PARTIAL", recognized_text)
             return recognized_text
 
         except Exception as mic_error:
             logging.error(f"VAD persistent mic loop failed: {mic_error}")
             return ""
+
+    _MEDIA_CMD = re.compile(
+        r"^(?:please\s+)?(?:stop|pause|resume|continue|play|next|previous|skip|volume|mute|unmute|louder|quieter|"
+        r"turn\s+(?:it\s+)?(?:up|down|off)|set\s+(?:the\s+)?volume|set\s+to|close|what(?:'s|\s+is)?\s+(?:this|the)\s+song|"
+        r"open|search|call|send|tell|go\s+to|show|cancel|yes|no)\b")
+
+    @staticmethod
+    def _is_command_while_media(text: str) -> bool:
+        t = (text or "").lower().strip()
+        if re.search(r"\b(?:flexie|flexi|flexy|flex)\b", t):
+            return True
+        return len(t.split()) <= 7 and bool(VoiceInterface._MEDIA_CMD.match(t))
 
     def _init_vosk(self):
         """Lazy loader for Vosk offline speech recognition engine."""
@@ -949,6 +1065,16 @@ class VoiceInterface:
 
     def _recognize_offline(self, audio_data, raw_bytes, sample_rate) -> str:
         """Handles offline speech recognition with multi-layered fallbacks."""
+        # Tier -1: faster-whisper (CTranslate2) straight from the PCM buffer: no temp wav, no ffmpeg.
+        # Returns "" when not installed / not loadable / failed, so the tiers below still run.
+        try:
+            text = offline_speech.transcribe_pcm(raw_bytes, sample_rate)
+            if text and len(text) > 1:
+                logging.info(f"VAD [Offline faster-whisper]: \"{text}\"")
+                return text
+        except Exception as e:
+            logging.warning(f"faster-whisper offline ASR failed: {e}")
+
         # Fallback Tier 0: Whisper (best offline quality, fast-fails if ffmpeg unavailable)
         if getattr(self, "_whisper_available", True):
             try:
@@ -1048,7 +1174,7 @@ class VoiceInterface:
     def confirm(self, question: str) -> bool:
         self.speak(question)
         time.sleep(0.2)
-        deadline = time.monotonic() + 60.0
+        deadline = time.monotonic() + 20.0
         worker = getattr(self, "speech_thread", None)
         while not self.speech_queue.empty() or self.is_speaking:
             if time.monotonic() > deadline or (worker is not None and not worker.is_alive()):

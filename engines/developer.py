@@ -62,8 +62,7 @@ class DeveloperEngine:
         if not argv:
             return "No command to run."
         try:
-            result = subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=15,
-                                    cwd=self._project_root())
+            result = self._run_terminal_argv(argv)
             if result.returncode == 0:
                 output = result.stdout.strip()
                 if not output:
@@ -81,6 +80,23 @@ class DeveloperEngine:
         except Exception as e:
             logging.debug("[engines/developer.py:49] Swallowed exception: %s: %s", type(e).__name__, e)
             return f"I failed to execute the terminal command due to an internal error: {str(e)}"
+
+    def _run_terminal_argv(self, argv: list) -> object:
+        """Run one terminal command. With the sandbox on (default, core/security/sandbox.py) it runs in a Job Object
+        with no API keys in its environment and the whole tree killed after 15 s; network stays allowed because these
+        are the user's own spoken commands. ``FLEXIE_SANDBOX=0`` keeps the old plain subprocess run."""
+        try:
+            from core.security import sandbox
+        except Exception:  # noqa: BLE001
+            sandbox = None
+        if sandbox is None or not sandbox.enabled():
+            return subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=15,
+                                  cwd=self._project_root())
+        res = sandbox.run_sandboxed(argv, cwd=self._project_root(), root=self._project_root(), timeout=15,
+                                    allow_network=True, max_output=8000, source="user")
+        if res.timed_out:
+            raise subprocess.TimeoutExpired(argv, 15)
+        return res
 
     def _install_vetted_requirements(self, req_path: str) -> str:
         """pip-install an LLM-written requirements file only after vetting (EN-24/25).
@@ -117,6 +133,29 @@ class DeveloperEngine:
             return f"Package installation failed: {e}"
         return "Installed vetted requirements."
 
+    def _run_generated_script(self, script_path: str, folder: str, executor_cls=None) -> str:
+        """Run an AI-written script once to see whether it works.
+
+        With the subprocess sandbox on (default) it runs in core/security/sandbox.py: Job Object caps, no API keys,
+        network soft-blocked, cwd = the generated project folder, killed after 15 s. ``FLEXIE_SANDBOX=0`` keeps the
+        old Docker-or-host SandboxExecutor path."""
+        try:
+            from core.security import sandbox
+        except Exception:  # noqa: BLE001
+            sandbox = None
+        if sandbox is None or not sandbox.enabled():
+            if executor_cls is None:
+                from sandbox.executor import SandboxExecutor as executor_cls
+            return executor_cls(timeout=15, allow_host_fallback=True).run_python_script(script_path)
+        res = sandbox.run_sandboxed([sys.executable, script_path], cwd=folder, root=folder, timeout=15,
+                                    allow_network=False, max_output=4000, source="agent")
+        out = ((res.stdout or "") + ("\n" + res.stderr if res.stderr else "")).strip()
+        if res.timed_out:
+            return "Execution Failure: timed out after 15s\n" + out
+        if res.returncode != 0:
+            return f"Execution Failure (exit {res.returncode}):\n" + out
+        return out or "Script ran with no output."
+
     def get_git_status(self) -> str:
         """Returns a conversational summary of git status."""
         try:
@@ -145,13 +184,27 @@ class DeveloperEngine:
             logging.debug("[engines/developer.py:73] Swallowed exception: %s: %s", type(_e).__name__, _e)
             return "I couldn't retrieve a Git diff for this project."
 
-    def run_python_script(self, file_path: str) -> str:
-        """Executes a python script and speaks the result or error summary."""
+    def run_python_script(self, file_path: str, sandbox_root: str | None = None) -> str:
+        """Executes a python script and speaks the result or error summary.
+
+        ``sandbox_root`` (set for AI-generated projects) runs it in core/security/sandbox.py with that folder as its
+        working folder: Job Object caps, no API keys, tree killed after 30 s (unless ``FLEXIE_SANDBOX=0``)."""
         if not os.path.exists(file_path):
             return f"I couldn't find the Python file at {file_path}."
 
         try:
-            res = subprocess.run([sys.executable, file_path], capture_output=True, text=True, timeout=30)
+            sandbox = None
+            if sandbox_root:
+                from core.security import sandbox
+                if not sandbox.enabled():
+                    sandbox = None
+            if sandbox is not None:
+                res = sandbox.run_sandboxed([sys.executable, file_path], cwd=sandbox_root, root=sandbox_root,
+                                            timeout=30, allow_network=True, max_output=8000, source="agent")
+                if res.timed_out:
+                    raise subprocess.TimeoutExpired([sys.executable, file_path], 30)
+            else:
+                res = subprocess.run([sys.executable, file_path], capture_output=True, text=True, timeout=30)
             if res.returncode == 0:
                 output = res.stdout.strip()
                 if not output:
@@ -352,6 +405,11 @@ class DeveloperEngine:
             # Determine base directory
             base_dir = self.flexie.ctx.last_path if getattr(self.flexie.ctx, 'last_path', None) and os.path.isdir(self.flexie.ctx.last_path) else Config.FOLDER_SHORTCUTS.get("desktop")
             folder = os.path.join(base_dir, folder_name)
+            try:  # the model names the folder: it must stay inside base_dir (core/security/file_policy.py)
+                from core.security.file_policy import check_write
+                folder = check_write(folder, [base_dir])
+            except ValueError as pe:
+                return f"I refused to create the project folder: {pe}"
 
             # Phase 1: Directory & Plan creation
             os.makedirs(folder, exist_ok=True)
@@ -451,6 +509,12 @@ class DeveloperEngine:
                         code = re.sub(r"```[a-zA-Z0-9_\-\+]*\n?", "", code).replace("```", "")
 
                 fpath = os.path.join(folder, name)
+                try:  # the model names the files: each must stay inside the project folder (file_policy)
+                    from core.security.file_policy import check_write
+                    fpath = check_write(fpath, [folder])
+                except ValueError as pe:
+                    self.flexie.logger.warning("Autonomous Developer: refused to write %s: %s", name, pe)
+                    continue
                 os.makedirs(os.path.dirname(fpath), exist_ok=True)
 
                 # Never overwrite a good file with empty LLM output; keep any
@@ -482,8 +546,7 @@ class DeveloperEngine:
                 if main_f and main_f.endswith(".py"):
                     test_path = os.path.join(folder, main_f)
                     if os.path.exists(test_path):
-                        ex = SandboxExecutor(timeout=15, allow_host_fallback=True)
-                        run_out = ex.run_python_script(test_path)
+                        run_out = self._run_generated_script(test_path, folder, SandboxExecutor)
                         self.flexie.logger.info(f"Autonomous build run output: {run_out[:500]}")
                         if "Execution Failure" in run_out or "Error" in run_out:
                             fix = self.brain.ask(f"Fix this python error and return ONLY corrected code:\n{run_out[:1000]}\n\nCode:\n{open(test_path, encoding='utf-8').read()[:2000]}", use_rag=False)
@@ -555,7 +618,7 @@ class DeveloperEngine:
                 req_path = os.path.join(folder, "requirements.txt")
                 if os.path.exists(req_path):
                     self._install_vetted_requirements(req_path)
-                return self.run_python_script(script_path)
+                return self.run_python_script(script_path, sandbox_root=folder)
 
             return f"Autonomous project build complete at {folder} - {len(files)} files verified and opened in VS Code."
 

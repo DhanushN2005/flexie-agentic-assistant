@@ -23,6 +23,8 @@ class DangerGate:
             "confirm", "yes", "proceed", "go ahead", "sure", "okay", "ok", "yeah",
             "go for it", "definitely", "execute", "yep", "yup", "y", "do it",
             "sure thing", "affirmative", "absolutely", "please do",
+            "approve", "approved", "accept", "agreed", "alright", "all right", "fine", "go on", "carry on",
+            "do that", "yes please", "continue", "correct", "right", "roger", "make it so", "run it",  "sounds good", "looks good", "go", "okey", "okay okay",
             # common multilingual short confirmations
             "haan", "han", "ji haan", "oui", "si", "ja", "sim",
         ]
@@ -30,6 +32,9 @@ class DangerGate:
             "cancel", "no", "abort", "stop", "don't", "dont", "never mind",
             "skip", "forget it", "leave it", "nope", "nah", "n", "negative",
             "nahi", "nahin", "non", "nein",
+            "reject", "rejected", "deny", "denied", "decline", "refuse", "not now", "drop it", "hold on", "wait",
+            "leave it", "close it", "dismiss", "ignore it", "i changed my mind", "changed my mind", "no thanks",
+            "no thank you", "stay", "undo", "revert",
         ]
         self.danger_patterns = [
             # File / data destruction (and its everyday synonyms)
@@ -44,7 +49,7 @@ class DangerGate:
             r"\bdrop\s+(?:the\s+)?(?:table|database)\b|\btruncate\s+(?:the\s+)?table\b",
             r"\b(?:clear|wipe|reset)\s+(?:your\s+|my\s+)?memory\b", r"\bforget\s+everything\b",
             # Financial / irreversible side effects
-            r"\b(purchase|buy|pay|transfer)\b(?!\s+(?:attention|heed|respect))",
+            r"\b(purchase|buy|pay|transfer)\b(?!\s+(?:attention|heed|respect|flexi(?:e|ng)?\s*$))",
             r"\bmake a payment\b", r"\bconfirm payment\b", r"\bplace an order\b",
             r"\bsend money\b", r"\bsend\s+\$", r"\bwire\s+(?:\$|\d)", r"\b(venmo|donate|withdraw|paypal)\b",
             r"\border\s+(?:a|an|some|me|\d+)\b",
@@ -134,7 +139,7 @@ class DangerGate:
     # everything", "sure, what does that do?") is NOT an approval.
     _FILLER_WORDS = frozenset({
         "please", "flexie", "flexi", "hey", "thanks", "thank", "you",
-        "it", "that", "this", "do", "now", "and", "then", "the", "a", "i", "am",
+        "it", "that", "this", "do", "now", "and", "then", "the", "a", "i", "am", "just", "so", "very", "much",
     })
     _MAX_CONFIRM_WORDS = 6
 
