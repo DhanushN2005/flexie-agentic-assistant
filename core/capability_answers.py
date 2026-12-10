@@ -125,3 +125,27 @@ def how_i_work() -> str:
                      "commands.")
     parts.append("Deleting, shutting down, sending or running commands always waits for your yes.")
     return " ".join(parts)
+
+
+def features_payload() -> dict:
+    """What the dashboard's Features page shows: the capability groups and every command with an example, read
+    live from Flexie's own self-knowledge and command catalogue (so new features appear without editing the page)."""
+    groups = []
+    try:
+        from engines.self_awareness import CAPABILITY_GROUPS
+        groups = [{"name": n, "text": d} for n, d in CAPABILITY_GROUPS]
+    except Exception:  # noqa: BLE001
+        pass
+    commands = []
+    try:
+        from core.agent.catalogue import _all_caps
+        seen = set()
+        for cap in _all_caps():
+            if not cap.example or cap.example in seen or "(alias)" in cap.summary:
+                continue
+            seen.add(cap.example)
+            commands.append({"intent": cap.intent, "summary": _you(cap.summary), "example": cap.example,
+                             "online": bool(cap.online)})
+    except Exception:  # noqa: BLE001
+        pass
+    return {"groups": groups, "commands": commands, "how": how_i_work()}

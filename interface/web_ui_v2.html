@@ -201,6 +201,24 @@ button{cursor:pointer}
 .sl button[aria-selected=true]{color:#fff;background:color-mix(in srgb,var(--blue) 22%,transparent);border-color:color-mix(in srgb,var(--blue) 50%,transparent)}
 .sl button i{margin-left:auto;font-style:normal;font-size:11px;font-weight:700;background:var(--orange);color:#201400;border-radius:9px;padding:1px 7px;display:none}
 .sec{display:none;flex-direction:column;gap:16px}.sec.on{display:flex}
+.pg{max-width:1180px;display:flex;flex-direction:column;gap:18px;padding-bottom:40px}
+.pg>header h2{font-size:26px;font-weight:650;letter-spacing:-.4px}.pg>header p{color:var(--muted);margin-top:4px;max-width:760px}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.fcard{background:linear-gradient(145deg,rgba(15,28,58,.96),rgba(5,13,31,.98));border:1px solid var(--border);border-radius:16px;padding:14px 16px}
+.fcard b{display:block;font-size:15px;margin-bottom:6px;color:var(--cyan)}.fcard p{color:var(--muted);font-size:13.5px;line-height:1.5}
+.cmds{display:flex;flex-direction:column;gap:6px;max-height:520px;overflow:auto}
+.cmd{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:9px 12px;border-radius:12px;border:1px solid var(--border)}
+.cmd:hover{border-color:var(--cyan)}.cmd small{color:var(--muted);display:block;margin-top:2px}.cmd code{font-family:inherit;color:var(--tx);font-weight:600}
+.cmd .tag{font-size:11px;color:var(--dim);margin-left:8px}
+.who{display:grid;grid-template-columns:320px 1fr;gap:18px;align-items:start}
+.who .av{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;font-size:28px;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--blue),var(--violet));margin-bottom:12px}
+.who ul{margin:10px 0 0 18px;color:var(--muted);line-height:1.6}.who p{color:var(--muted);line-height:1.6;margin-top:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.chips span{padding:4px 11px;border-radius:12px;border:1px solid var(--border2);font-size:12.5px}
+.links{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.who a:not(.btn){color:var(--cyan);text-decoration:none}.who a:not(.btn):hover{text-decoration:underline}
+.olrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.olst{font-size:13px;color:var(--muted);margin-top:8px}.olst.ok{color:var(--green)}.olst.bad{color:var(--orange)}
+@media (max-width:900px){.who{grid-template-columns:1fr}}
 .prefs{display:flex;flex-direction:column;gap:6px}
 .pref{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;border:1px solid var(--border);background:rgba(255,255,255,.03)}
 .pref b{flex:1;font-weight:500;overflow-wrap:anywhere}.pref small{color:var(--dim);white-space:nowrap}
@@ -269,6 +287,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;heigh
       <div><b>FLEXIE OS<em>v2.0</em></b><small>AI-Powered Business OS</small></div></div>
     <nav aria-label="Modules">
       <button class="nav" data-v="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg>Home</button>
+      <button class="nav" data-v="features"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Features</button>
+      <button class="nav" data-v="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>About</button>
       <button class="nav" data-v="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
     </nav>
     <div class="grow"></div>
@@ -348,6 +368,49 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;heigh
     <input id="cmd" placeholder="Ask Flexie OS anything..." autocomplete="off" maxlength="1000" aria-label="Ask Flexie OS anything"><button class="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 11.3L21 3.5c.8-.3 1.5.4 1.2 1.2L14.4 21.5c-.4.9-1.7.8-1.9-.2l-1.6-6.6-6.7-1.6c-1-.2-1.1-1.5-.2-1.9z"/></svg></button></div></form>
 </main>
 
+<!-- ====================================================== FEATURES -->
+<main class="view" id="v-features" aria-label="Features"><div class="pg">
+  <header><h2>What Flexie can do</h2><p id="fHow">Everything below is read live from Flexie, so new features appear here on their own. Press Try to run an example.</p></header>
+  <div class="fgrid" id="fGroups"></div>
+  <article class="panel"><h3>Commands you can say<span class="r"><input class="in" id="fFind" placeholder="Search commands..." style="height:34px;width:220px" aria-label="Search commands"></span></h3>
+    <div class="cmds" id="fCmds"><div class="empty">Connecting to Flexie...</div></div></article>
+</div></main>
+
+<!-- ====================================================== ABOUT -->
+<main class="view" id="v-about" aria-label="About"><div class="pg">
+  <header><h2>About</h2><p>Who built Flexie, and why.</p></header>
+  <div class="who">
+    <article class="panel">
+      <div class="av" aria-hidden="true">DN</div>
+      <h3 style="margin-bottom:2px">Dhanush N</h3><div class="help">AI and full-stack engineer</div>
+      <ul>
+        <li>Software developer intern at Adya AI, working on a live production platform and AI data-analyst tools.</li>
+        <li>National Hackathon Winner (IIT Kharagpur and Shiv Nadar University, January 2026), three hackathon wins in total.</li>
+        <li>B.Tech in AI and Data Science at Karpagam College of Engineering, CGPA 8.72.</li>
+      </ul>
+      <p>Open to internships and collaborative AI projects.</p>
+      <div class="links">
+        <a class="btn" href="https://dhanushnataraj.netlify.app" target="_blank" rel="noopener noreferrer">Portfolio</a>
+        <a class="btn" href="https://github.com/DhanushN2005" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn" href="https://www.linkedin.com/in/dhanushnataraj/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+      </div>
+    </article>
+    <article class="panel">
+      <h3>About Flexie</h3>
+      <p>Flexie is a voice and desktop AI assistant by Dhanush N. The idea: an assistant that does things on your computer instead of only talking about them, and stays honest about what it did and what it can't do. It plans multi-step tasks, checks its own work, asks before anything risky, and keeps your data on your machine.</p>
+      <p>It works without any AI model for everyday commands (apps, files, media, reminders, calendar, tools), uses Groq, Gemini or a local Ollama model for chat, writing and research, and builds 3D models and real 3D molecules in its own viewer.</p>
+      <div class="chips" aria-label="Built with"><span>Python</span><span>PyQt6</span><span>WebSockets</span><span>FastAPI</span><span>ChromaDB</span><span>Playwright</span><span>RDKit</span><span>WebGL</span><span>Groq</span><span>Gemini</span><span>Ollama</span></div>
+      <h3 style="margin-top:18px">More projects</h3>
+      <ul>
+        <li><a href="https://github.com/DhanushN2005/Tnea_Counseling" target="_blank" rel="noopener noreferrer">TNEA Pro AI</a>: an admissions counselling assistant that answers from official brochures and cutoff data.</li>
+        <li><a href="https://github.com/DhanushN2005/Ai-Based-3d---molecule-visualizer" target="_blank" rel="noopener noreferrer">ChemVerse3D</a>: explore molecules in 3D with AI explanations, comparisons and quizzes.</li>
+        <li><a href="https://github.com/DhanushN2005/E-waste-deconstructor---digital-twin" target="_blank" rel="noopener noreferrer">E-Waste Deconstructor</a>: finds and classifies e-waste with computer vision and rates how hazardous it is.</li>
+      </ul>
+      <div class="links"><a class="btn" href="https://github.com/DhanushN2005/flexie-agentic-assistant" target="_blank" rel="noopener noreferrer">Flexie source code</a></div>
+    </article>
+  </div>
+</div></main>
+
 <!-- ====================================================== SETTINGS -->
 <main class="view" id="v-settings" aria-label="Settings"><div class="set">
   <div class="sl" id="sl" role="tablist" aria-label="Settings sections">
@@ -364,7 +427,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;heigh
       <div class="prov" id="prov"></div>
       <div class="panel pc"><div class="hd"><b>Ollama on this computer</b><span class="badge no" id="olBadge">Local</span></div>
         <div><label class="lbl" for="olUrl">Server address</label><input class="in" id="olUrl" spellcheck="false"></div>
-        <div><label class="lbl" for="olModel">Model</label><input class="in" id="olModel" spellcheck="false"></div></div></section>
+        <div><label class="lbl" for="olModel">Model</label><input class="in" id="olModel" spellcheck="false" list="olModels"><datalist id="olModels"></datalist></div>
+        <div class="olrow"><button class="btn" id="olTest" type="button">Test connection</button><select id="olPick" class="in" style="max-width:300px;display:none" aria-label="Installed Ollama models"></select><button class="btn" id="olUse" type="button">Use Ollama for everything</button></div>
+        <div class="olst" id="olStatus" aria-live="polite">Test the connection to see the models installed on this Ollama server.</div></div></section>
     <section class="sec" id="s-behavior"><header><h2>Behavior</h2><p>Tune how Flexie answers, listens and builds. Each setting says whether it applies instantly or after a restart.</p></header><div class="grp" id="beh"></div></section>
     <section class="sec" id="s-appearance"><header><h2>Appearance</h2><p>Pick the mode, the floating orb on your desktop, and the orb on this page.</p></header>
       <div class="panel"><h3>Mode</h3><div class="tiles" id="modeTiles"></div></div>
@@ -645,7 +710,7 @@ function connect() {
     var i = m.indexOf(':'); if (i < 0) return; var tag = m.slice(0, i), val = m.slice(i + 1); if (window.FlexieOrbPanel) window.FlexieOrbPanel.onMessage(tag, val);
     try {
       if (tag === 'STATE') setState(val.toUpperCase()); else if (tag === 'SAY') onSay(val); else if (tag === 'METRICS') onMetrics(JSON.parse(val)); else if (tag === 'MODE') setMode(val.toLowerCase());
-      else if (tag === 'JOB') onJob(JSON.parse(val)); else if (tag === 'MCP') { mcp = JSON.parse(val); renderServices(); } else if (tag === 'STREAM') onStream(val); else if (tag === 'CONTEXT') onContext(JSON.parse(val)); else if (tag === 'PREFS') onPrefs(JSON.parse(val)); else if (tag === 'SETTINGS') onSnapshot(JSON.parse(val)); else if (tag === 'SETTINGS_SAVED') onSaved(JSON.parse(val));
+      else if (tag === 'JOB') onJob(JSON.parse(val)); else if (tag === 'MCP') { mcp = JSON.parse(val); renderServices(); } else if (tag === 'STREAM') onStream(val); else if (tag === 'CONTEXT') onContext(JSON.parse(val)); else if (tag === 'PREFS') onPrefs(JSON.parse(val)); else if (tag === 'SETTINGS') onSnapshot(JSON.parse(val)); else if (tag === 'FEATURES') onFeatures(JSON.parse(val)); else if (tag === 'OLLAMA_STATUS') onOllama(JSON.parse(val)); else if (tag === 'SETTINGS_SAVED') onSaved(JSON.parse(val));
       else if (tag === 'NOTIFY') { var n = JSON.parse(val); addEvent('w', n.title || 'Notice', n.msg || ''); toast(n.title || 'Flexie', n.msg || ''); }
       else if (tag === 'ALARM') { addEvent('w', 'Alarm', val); toast('Alarm', val, 'var(--orange)', 8000); } else if (tag === 'REMINDER') { addEvent('w', 'Reminder', val); toast('Reminder', val, 'var(--cyan)', 7000); }
       else if (tag === 'ERROR') { addEvent('b', 'Error', clip(val, 60)); toast('Error', val, 'var(--bad)', 6000); }
@@ -749,9 +814,40 @@ document.querySelectorAll('#sl button').forEach(function (b) { b.onclick = funct
 function showSection(s) { document.querySelectorAll('#sl button').forEach(function (x) { x.setAttribute('aria-selected', x.dataset.s === s ? 'true' : 'false'); }); document.querySelectorAll('.sec').forEach(function (x) { x.classList.toggle('on', x.id === 's-' + s); }); if (s === 'appearance') setTimeout(paintThumbs, 20); if (s === 'connection') renderConnection(); if (s === 'memory' && ws && ws.readyState === 1) ws.send('GET_PREFS'); }
 
 /* ---------------------------------------------------------------- navigation, popovers, search */
+var features = null;
+var DEMO_FEATURES = { how: 'Demo data.', groups: [{ name: 'System & PC', text: 'control apps, volume, brightness and power.' }, { name: '3D Modelling', text: 'make 3D models and real 3D molecules.' }],
+  commands: [{ summary: 'open, close or switch to an application', example: 'open notepad', online: false }, { summary: 'show a real molecule in 3D', example: 'create a 3d molecule of caffeine', online: true }] };
+function onFeatures(f) { features = f || { groups: [], commands: [] }; if (f && f.how) $('fHow').textContent = f.how + ' Everything here is read live from Flexie. Press Try to run an example.'; renderFeatures(); }
+function renderFeatures() {
+  if (!features) return; var g = $('fGroups'); g.replaceChildren();
+  features.groups.forEach(function (x) { g.appendChild(h('div', { class: 'fcard' }, h('b', { text: x.name }), h('p', { text: x.text.charAt(0).toUpperCase() + x.text.slice(1) }))); });
+  var q = ($('fFind').value || '').toLowerCase().trim(), list = $('fCmds'); list.replaceChildren();
+  var rows = features.commands.filter(function (c) { return !q || (c.summary + ' ' + c.example).toLowerCase().indexOf(q) >= 0; });
+  if (!rows.length) { list.appendChild(h('div', { class: 'empty', text: q ? 'No command matches that.' : 'No commands yet.' })); return; }
+  rows.forEach(function (c) {
+    var left = h('div', null, h('code', { text: '"' + c.example + '"' }), c.online ? h('span', { class: 'tag', text: 'needs internet' }) : null, h('small', { text: c.summary }));
+    var b = h('button', { class: 'btn', type: 'button', text: 'Try' }); b.style.height = '32px'; b.onclick = function () { ask(c.example); showView('home'); };
+    list.appendChild(h('div', { class: 'cmd' }, left, b)); });
+}
+$('fFind').oninput = renderFeatures;
+function onOllama(r) {
+  var st = $('olStatus'), pick = $('olPick'), dl = $('olModels'); $('olTest').disabled = false; $('olTest').textContent = 'Test connection';
+  pick.replaceChildren(); dl.replaceChildren();
+  if (!r || !r.ok) { st.className = 'olst bad'; st.textContent = (r && r.error) || 'Ollama did not answer.'; pick.style.display = 'none'; $('olBadge').textContent = 'Offline'; $('olBadge').className = 'badge no'; return; }
+  st.className = 'olst ' + (r.error ? 'bad' : 'ok');
+  st.textContent = 'Connected to ' + r.url + ': ' + r.models.length + ' model' + (r.models.length === 1 ? '' : 's') + ' installed.' + (r.error ? ' ' + r.error : '');
+  pick.appendChild(h('option', { value: '', text: 'Switch to an installed model...' }));
+  r.models.forEach(function (m) { pick.appendChild(h('option', { value: m.name, text: m.name + (m.size_gb ? '  (' + m.size_gb + ' GB)' : '') + (m.name === r.current ? '  - in use' : '') })); dl.appendChild(h('option', { value: m.name })); });
+  pick.style.display = r.models.length ? '' : 'none'; if ($('olBadge').textContent === 'Offline') { $('olBadge').textContent = 'Local'; $('olBadge').className = 'badge no'; }
+}
+$('olTest').onclick = function () { var u = ($('olUrl').value || '').trim(); $('olTest').disabled = true; $('olTest').textContent = 'Testing...'; $('olStatus').className = 'olst'; $('olStatus').textContent = 'Asking Ollama for its models...';
+  if (DEMO) { onOllama({ ok: true, url: 'http://localhost:11434', current: 'qwen3:4b', models: [{ name: 'qwen3:4b', size_gb: 2.5 }, { name: 'gemma3:4b', size_gb: 3.3 }] }); return; }
+  if (!sendRaw(u ? 'OLLAMA_CHECK:' + u : 'OLLAMA_CHECK')) { $('olTest').disabled = false; $('olTest').textContent = 'Test connection'; } };
+$('olPick').onchange = function () { var v = $('olPick').value; if (!v) return; var om = $('olModel'); om.value = v; om.oninput(); toast('Model chosen', v + ': press Save and apply to switch.', 'var(--cyan)'); };
+$('olUse').onclick = function () { if (!snap) return; draft.active = snap.active === 'ollama' ? null : 'ollama'; renderSettings(); markDirty(); toast('Ollama selected', 'Press Save and apply to use the local model for everything.', 'var(--cyan)'); };
 function showView(v) {
   document.querySelectorAll('.nav').forEach(function (n) { if (n.dataset.v === v) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current'); }); document.querySelectorAll('.view').forEach(function (x) { x.classList.toggle('on', x.id === 'v-' + v); });
-  closeMenu(); markDirty(); if (v === 'home') setTimeout(function () { drawAll(); renderFeed(); }, 30); else if (!snap && ws && ws.readyState === 1) ws.send('GET_SETTINGS');
+  closeMenu(); markDirty(); if (v === 'home') setTimeout(function () { drawAll(); renderFeed(); }, 30); else if (v === 'features') { if (DEMO) onFeatures(DEMO_FEATURES); else if (ws && wsAuthed && ws.readyState === 1) ws.send('GET_FEATURES'); } else if (!snap && ws && ws.readyState === 1) ws.send('GET_SETTINGS');
 }
 document.querySelectorAll('.nav').forEach(function (n) { n.onclick = function () { showView(n.dataset.v); }; });
 function closeMenu() { $('sidebar').classList.remove('open'); $('scrim').classList.remove('on'); }

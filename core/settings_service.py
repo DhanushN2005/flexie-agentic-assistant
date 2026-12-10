@@ -218,3 +218,52 @@ def apply(payload: dict) -> tuple[int, list[str]]:
     for attr, value in live.items():          # live apply: the next request already sees the new value
         setattr(Config, attr, value)
     return len(updates), problems
+
+
+# --------------------------------------------------------------------------------------- Ollama connection check
+def _ollama_base(url: str) -> str:
+    p = urlparse((url or "").strip())
+    return f"{p.scheme}://{p.netloc}" if p.scheme in ("http", "https") and p.netloc else ""
+
+
+def _local_host(host: str) -> bool:
+    """Only this PC or the home network: the dashboard must never become a way to reach other servers."""
+    import ipaddress
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not (ip.is_loopback or ip.is_private or ip.is_link_local):
+            return False
+    return bool(infos)
+
+
+def check_ollama(url: str | None = None, timeout: float = 4.0) -> dict:
+    """{"ok", "url", "models": [{"name", "size_gb"}], "current", "error"} for the Ollama server at ``url``
+    (default: the configured one). Reads /api/tags only; nothing is downloaded or changed."""
+    base = _ollama_base(url or Config.OLLAMA_URL)
+    out = {"ok": False, "url": base, "models": [], "current": Config.OLLAMA_MODEL, "error": ""}
+    if not base:
+        out["error"] = "That isn't a plain http(s) address."
+        return out
+    if not _local_host(urlparse(base).hostname or ""):
+        out["error"] = "For safety I only check Ollama on this computer or your home network."
+        return out
+    try:
+        import requests
+        r = requests.get(base + "/api/tags", timeout=timeout)
+        r.raise_for_status()
+        models = r.json().get("models", [])
+    except Exception as e:  # noqa: BLE001
+        out["error"] = f"Ollama didn't answer at {base} ({type(e).__name__}). Is it running? Start it with: ollama serve"
+        return out
+    out["ok"] = True
+    out["models"] = [{"name": str(m.get("name", "")), "size_gb": round(float(m.get("size", 0)) / 1e9, 1)}
+                     for m in models if m.get("name")]
+    if out["models"] and Config.OLLAMA_MODEL not in [m["name"] for m in out["models"]]:
+        out["error"] = (f"The model set now ({Config.OLLAMA_MODEL}) isn't installed; pick one of the installed "
+                        "models below.")
+    return out

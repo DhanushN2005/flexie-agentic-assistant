@@ -29,15 +29,18 @@ def test_v2_speaks_the_same_protocol_as_the_classic_dashboard():
 
 def test_v2_is_self_contained_and_never_injects_data_as_html():
     assert not re.search(r"\.innerHTML|insertAdjacentHTML|document\.write", PAGE)                     # chat, mail, queries use textContent
-    assert not re.search(r"""(?:src|href)=["']https?://""", PAGE)                                      # no CDN assets
+    assert not re.search(r"""src=["']https?://""", PAGE)                                               # no CDN assets
+    assert not re.search(r"""<link[^>]+href=["']https?://""", PAGE)                                    # no remote styles
+    for a in re.findall(r"""<a [^>]*href=["']https?://[^>]*>""", PAGE):                               # only click-through links
+        assert 'target="_blank"' in a and 'rel="noopener noreferrer"' in a, a
     assert "default-src 'none'" in PAGE and "object-src 'none'" in PAGE
     assert "Demo data" in PAGE and "demo=1" in PAGE                                                    # demo data is opt-in and labelled in the page
 
 
-def test_dashboard_has_exactly_two_modules_home_and_settings():
+def test_dashboard_modules_home_features_about_settings():
     modules = re.findall(r'class="nav"[^>]*data-v="(\w+)"', PAGE)
-    assert sorted(modules) == ["home", "settings"]
-    assert 'id="v-home"' in PAGE and 'id="v-settings"' in PAGE and len(re.findall(r'<main class="view', PAGE)) == 2
+    assert sorted(modules) == ["about", "features", "home", "settings"]
+    assert all(f'id="v-{m}"' in PAGE for m in modules) and len(re.findall(r'<main class="view', PAGE)) == 4
 
 
 def test_home_follows_the_design_spec_sections():

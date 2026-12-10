@@ -14,6 +14,9 @@ A **zero-config, Windows-native autonomous AI agent** with 30+ free plugins, sel
 ## Table of Contents
 - [Documentation](#documentation)
 - [What Flexie Is](#what-flexie-is)
+- [What's New (December 2026)](#whats-new-december-2026)
+- [Web Dashboard](#web-dashboard)
+- [3D Modelling and Molecules](#3d-modelling-and-molecules)
 - [Architecture Overview](#architecture-overview) (ASCII overview and Mermaid diagrams; full set in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md))
 - [Core Features](#core-features)
 - [New in Phases 5–7](#new-in-phases-57)
@@ -36,6 +39,7 @@ A **zero-config, Windows-native autonomous AI agent** with 30+ free plugins, sel
 - [Testing](#testing)
 - [Roadmap](#roadmap)
 - [Limitations](#limitations)
+- [Author](#author)
 
 ## Documentation
 
@@ -60,7 +64,72 @@ It listens to voice (VAD) or keyboard (the PyQt6 floating-orb HUD; the web dashb
 
 **Not a cloud SaaS** — data stays on your machine. External calls only to free LLM APIs (Groq, Gemini) and free public APIs (weather, news, Wikipedia).
 
-**2,119 tests across 72 test files** (2 skipped) plus a 59-case agent eval and a 158-case routing eval — CI runs pytest and ruff (both blocking) on every push via `.github/workflows/ci.yml`. Tests that touch the build-job system are isolated to a temp folder (`tests/conftest.py`), so a test run no longer writes into your Downloads folder.
+**About 4,000 tests** plus a 59-case agent eval and a 158-case routing eval — CI runs pytest and ruff (both blocking) on every push via `.github/workflows/ci.yml`. Tests that touch the build-job system are isolated to a temp folder (`tests/conftest.py`), so a test run no longer writes into your Downloads folder.
+
+---
+
+## What's New (December 2026)
+
+**Works without an AI model.** Every normal command (apps, files, media, reminders, calendar, timers, tools, 3D
+shapes, molecules from PubChem) runs on the keyword router alone. Chat, writing, summaries, research and AI-designed
+3D models need a model: Groq, Gemini, any other key, or a free local Ollama model.
+
+| Area | What's new |
+|---|---|
+| **Decision layer** | Keyword router first; an AI agent for what it can't read; the optional fine-tuned **Laya** model *votes* with the router (`FLEXIE_LAYA=off/shadow/on`) - it never decides alone on anything risky, and with it off Flexie behaves exactly as before. |
+| **Self-awareness** | "What can you do?", "do you have a calendar?", "how do you decide what to do?", "is Laya on?" are answered from Flexie's live command list and settings, so new features are known at once. |
+| **3D modelling** | "make a 3d model of a desk lamp": your AI designs it from parts, Flexie checks, builds, measures and lets the AI fix it once, then opens it in its own viewer. Edit it by voice ("make the fins red", "make it bigger", "undo that"). See [3D Modelling and Molecules](#3d-modelling-and-molecules). |
+| **Molecules** | "create a 3d molecule of paracetamol": the real 3D structure from PubChem (or RDKit from a SMILES), every atom labelled, single / double / triple bonds, formula and an element key. |
+| **Dashboard** | New **Features** page (every command, searchable, with a Try button), **About** page, and Ollama settings: server address, **Test connection**, a picker of the models actually installed, and "Use Ollama for everything". |
+| **Install by voice** | "install google-auth-oauthlib", or "install them and set it up" after Flexie says something is missing. Only Flexie's own packages; it always repeats pip's real result. |
+| **Productivity** | Calendar (local or Google), scheduled tasks ("every day at 9 ..."), named routines, website and price monitors, a morning digest, proactive alerts, notes search (Obsidian, Notion, RSS), deep research with sources, Telegram chat, profiles. |
+| **Memory** | "What did I ask you to remember?" lists everything; facts are picked up from conversation; remembered approvals ("what have I approved", "forget my approvals"). |
+| **Health and safety** | `python -m core.doctor` (or "run diagnostics"), an audit log of actions, SSRF guard, secret stripping, file policy, sandboxed commands, provider rate limits with automatic fallback, an encrypted key vault. |
+| **Voice** | Listens for commands while music plays; approve or cancel by voice; offline speech recognition with faster-whisper (`FLEXIE_STT=local`). |
+| **Other** | Delete commands understood in many more wordings (still confirmed), an MCP server so other AI tools can use Flexie's safe commands, popup hotkey **Ctrl+Alt+F**. |
+
+---
+
+## Web Dashboard
+
+Say **"open web ui"** (or press the dashboard button on the floating orb). It opens `http://localhost:8766` and talks
+to Flexie over an authenticated local WebSocket; nothing is exposed to the network.
+
+| Page | What it has |
+|---|---|
+| **Home** | Live CPU / memory / disk / network, system health, running services, storage, recent activity, quick actions and the command box. |
+| **Features** | Every capability group and every command Flexie knows, read live from Flexie; search them and press **Try** to run one. |
+| **About** | The author, the idea behind Flexie, what it is built with, and related projects. |
+| **Settings -> AI providers** | Add or change API keys (write-only: the page only ever sees masked hints), pick each provider's model, choose **Automatic fallback** or **Always use one provider**. Changes apply instantly, no restart. |
+| **Settings -> AI providers -> Ollama** | Server address (`http://localhost:11434/...`), **Test connection** (lists the models installed on that server; only this PC or your home network are allowed), switch to an installed model, and **Use Ollama for everything** for a fully local, free setup. |
+| **Settings -> Behavior / Appearance / Memory / Connection** | Answer style and listening options, mode and orb style, the preferences Flexie learned (delete any), and the connection status. |
+
+Fully local setup: install [Ollama](https://ollama.com), run `ollama pull qwen3:4b-instruct-2507-q4_K_M`, then in the
+dashboard press **Test connection**, pick that model, press **Use Ollama for everything** and **Save and apply**.
+
+---
+
+## 3D Modelling and Molecules
+
+Models are saved in `Documents\Flexie 3D` as `.obj` + `.mtl` (with colours), `.stl` (for 3D printing), a small
+`.json` design (so they can be edited and undone) and an `.html` page: Flexie's own WebGL viewer, opened in your
+browser. No 3D app, download or external library is needed.
+
+| Say | What happens |
+|---|---|
+| "make a 3d model of a passenger jet" | Your AI model designs it from parts (box, sphere, cylinder, cone, frustum, torus, pyramid, rod, lathe, extrude); Flexie validates it, builds it, measures it and lets the AI correct it once. |
+| "make a 3d model of a rocket" | The approved built-in rocket design (no AI call). Other built-in designs are an offline fallback. |
+| "design a red 3d sphere of radius 3" | Built straight from your words. |
+| "create a 3d molecule of caffeine" / "3d structure of aspirin" | The real 3D structure from PubChem, or RDKit from a SMILES; atoms labelled, bonds, formula, weight and element key. |
+| "make the fins red", "change the colour white to black", "make it twice as big", "remove the engines" | Edits the model you just made or opened, in place, without an AI call. |
+| "add a window near the top" | The AI edits the current design; Flexie checks it before saving. |
+| "undo that" / "open the 3d rocket" / "list my 3d models" | Undo (5 steps), reopen by name, list. |
+
+Viewer: drag to rotate, scroll to zoom, right-drag to pan; spin, solid / wireframe / x-ray, labels, light or dark
+background, screenshot, fullscreen; the legend hides or shows parts (for molecules: whole elements).
+
+The design prompt is written for small and local models too: a strict format, two worked examples, a "rod" shape
+set by its two end points, and automatic repair of typical small-model JSON mistakes.
 
 ---
 
@@ -908,13 +977,18 @@ pip install -r requirements.txt
 # 3. Playwright
 python -m playwright install chromium
 
-# 4. Env
+# 4. Settings: copy the sample and fill in what you use (every key is optional; see the comments in it)
 cp .env.example .env
-# Edit .env:
-# GROQ_API_KEY=gsk_... (from console.groq.com)
-# GEMINI_API_KEY=... (optional, the only vision-capable provider today; GEMINI_MODEL defaults to gemini-flash-latest)
-# FLEXIE_EMAIL=... FLEXIE_PASS=... (Gmail app password)
-# OPENAI_API_KEY=... (optional, fallback)
+# GROQ_API_KEY=gsk_... (console.groq.com) and/or GEMINI_API_KEY=... (aistudio.google.com)
+# FLEXIE_EMAIL=... FLEXIE_PASS=... (Gmail app password) for email
+# Keys and models can also be added later in the dashboard: "open web ui" -> Settings -> AI providers
+
+# 4b. Free local AI (optional): install Ollama, then
+ollama pull qwen3:4b-instruct-2507-q4_K_M
+# OLLAMA_MODEL=qwen3:4b-instruct-2507-q4_K_M is already the default in .env.example
+
+# 4c. Health check: shows anything missing (packages, mic, models, keys, ports)
+python -m core.doctor
 
 # 5. Run core assistant
 python main.py  # starts the orchestrator, the REST API and the Qt floating-orb HUD; the web dashboard opens only when you say 'open web ui' (or press the HUD's dashboard button)
@@ -957,7 +1031,7 @@ python interface/api_server.py  # http://localhost:8768
 | `OLLAMA_URL` | `http://localhost:11434` | Local engine (probe times out after 0.8 s) |
 | `FLEXIE_VOICE` / `FLEXIE_TTS_MODE` | `en-GB-RyanNeural` / `neural` | Edge neural voice, or `sapi` for offline |
 | `FLEXIE_MIC_DEVICE` | auto | Microphone device |
-| `FLEXIE_HOTKEY` | `ctrl+alt+f` | Hotkey of the optional `Launcher` helper in `interface/launcher.py` (needs at least one modifier). `main.py` does not start it; the Qt HUD's own hotkey is a fixed Ctrl+F |
+| `FLEXIE_HOTKEY` | `ctrl+alt+f` | Hotkey of the optional `Launcher` helper in `interface/launcher.py` (needs at least one modifier). `main.py` does not start it; the Qt HUD's own hotkey is a fixed Ctrl+Alt+F |
 | `FLEXIE_PREWARM_BROWSER` | off | Start Flexie's Playwright Chromium at launch (3 s after start) for a faster first browser/YouTube command. Off by default because it opens a visible blank Chrome window |
 | `FLEXIE_EMAIL` / `FLEXIE_PASS` | `""` | EmailEngine IMAP/SMTP (cached connection) |
 | `FLEXIE_DATA_DIR` | project root | Where databases and runtime files live |
@@ -1023,7 +1097,7 @@ flexie_v2/
 ```bash
 # Full suite (about 4 minutes on Windows: the slowest tests spawn real git/npm processes)
 python -m pytest tests -p no:warnings
-# 2119 passed, 2 skipped (72 test files)
+# about 4,000 tests; a few timing-sensitive ones can flake on a busy machine
 
 # Lint (CI blocks on it)
 python -m ruff check .
@@ -1110,6 +1184,22 @@ These tests use fakes: they do not exercise live models, voice, the extension, a
 - REST API (`api_server.py`) requires `fastapi` and `uvicorn`, which are listed under "REST API" in `requirements.txt`.
 - Dev jobs workspace (`workspace/`) can grow large; no automatic cleanup.
 - Captcha detection pauses browser automation — manual intervention required.
+
+---
+
+## Author
+
+**Dhanush N** - AI and full-stack engineer.
+
+- Software developer intern at Adya AI, working on a live production platform and AI data-analyst tools.
+- National Hackathon Winner (IIT Kharagpur and Shiv Nadar University, January 2026); three hackathon wins in total.
+- B.Tech in AI and Data Science, Karpagam College of Engineering.
+
+[Portfolio](https://dhanushnataraj.netlify.app) · [GitHub](https://github.com/DhanushN2005) · [LinkedIn](https://www.linkedin.com/in/dhanushnataraj/)
+
+Related projects: [TNEA Pro AI](https://github.com/DhanushN2005/Tnea_Counseling) ·
+[ChemVerse3D](https://github.com/DhanushN2005/Ai-Based-3d---molecule-visualizer) ·
+[E-Waste Deconstructor](https://github.com/DhanushN2005/E-waste-deconstructor---digital-twin)
 
 ---
 

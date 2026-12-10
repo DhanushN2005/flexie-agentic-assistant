@@ -128,3 +128,8 @@ flexie_audit.jsonl
 flexie_audit.*.jsonl
 .env.bak
 .env.bak.*
+
+# runtime data
+.flexie_learning_shadow.jsonl
+lessons.jsonl
+workspace/agent_projects/

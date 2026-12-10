@@ -52,8 +52,10 @@ CAPABILITY_GROUPS = [
      "formatting, hashing, text tools, colors, tip splitting, BMI, age, image generation, "
      "quotes and jokes."),
     ("3D Modelling",
-     "make 3D models from a description ('make a 3d model of a desk lamp'), from built-in designs (mug, table, chair, "
-     "house, tree, snowman, rocket, car) or simple shapes, saved as OBJ with colours and STL for 3D printing."),
+     "make 3D models from a description ('make a 3d model of a desk lamp', designed by your AI model and checked), "
+     "show real 3D molecules with labelled atoms and bonds ('create a 3d molecule of caffeine'), edit a model by voice "
+     "('make the fins red', 'make it bigger', 'undo that'), and open it in my own viewer; saved as OBJ with colours "
+     "and STL for 3D printing."),
 ]
 
 # Things Flexie explicitly CANNOT do (honest limitation awareness).

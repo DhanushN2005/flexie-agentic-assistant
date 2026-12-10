@@ -1888,6 +1888,21 @@ class FlexieOrchestrator:
                         except Exception as e:
                             self.logger.error("SAVE_SETTINGS failed: %s", type(e).__name__)
                             self.send_to_ui("SETTINGS_SAVED", json.dumps({"changed": 0, "problems": ["settings could not be saved"]}))
+                    elif msg == "OLLAMA_CHECK" or msg.startswith("OLLAMA_CHECK:"):
+                        # Dashboard "Test connection": list the models installed on that Ollama server (read-only)
+                        def _check(url=msg.split(":", 1)[1] if ":" in msg else None):
+                            try:
+                                from core.settings_service import check_ollama
+                                self.send_to_ui("OLLAMA_STATUS", json.dumps(check_ollama(url)))
+                            except Exception as e:  # noqa: BLE001
+                                self.send_to_ui("OLLAMA_STATUS", json.dumps({"ok": False, "models": [], "error": type(e).__name__}))
+                        threading.Thread(target=_check, daemon=True, name="ollama-check").start()
+                    elif msg == "GET_FEATURES":
+                        try:
+                            from core.capability_answers import features_payload
+                            self.send_to_ui("FEATURES", json.dumps(features_payload()))
+                        except Exception as e:  # noqa: BLE001
+                            self.logger.error("GET_FEATURES failed: %s", type(e).__name__)
                     else:
                         # New UI sends direct commands like "volume 50" or "mode hacker"
                         self.cmd_queue.put(msg)
