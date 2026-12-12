@@ -1,21 +1,24 @@
-# Flexie 2.0 - Core Dependencies
-# Python 3.10+
+# Flexie 2.0 - Core Dependencies (lightweight)
+# Python 3.12 recommended (3.10 reached end of life in Oct 2026); 3.10+ still works.
+#   py -3.12 -m venv .venv
+#   .venv\Scripts\python -m pip install -r requirements.txt
+# Heavy, optional extras (semantic vector memory, offline speech, Docker sandbox) live in
+# requirements-optional.txt. Flexie runs without them and turns each feature on when its package is present.
 
 # Voice & Speech
 pyttsx3>=2.90
 SpeechRecognition>=3.10.0
 PyAudio>=0.2.13  # microphone backend required by speech_recognition.Microphone()
-vosk>=0.3.45
 
 # Browser Automation
 playwright>=1.52.0,<2.0.0
 
 # AI / LLM Providers — all configurable via UI: 🔑 AI KEYS
 # Caps block untested future majors; see "Major-upgrade notes" at the bottom.
-google-genai>=1.0.0,<2.0.0
-groq>=0.4.0,<1.0.0
+google-genai>=1.0.0,<3.0.0
+groq>=0.4.0,<2.0.0
 openai>=1.30.0,<3.0.0
-anthropic>=0.40.0,<1.0.0
+anthropic>=0.40.0,<3.0.0
 
 # System & Clipboard
 pyperclip>=1.8.2
@@ -33,12 +36,16 @@ pywin32>=306; sys_platform == "win32"   # pythoncom (action worker COM init); wa
 requests>=2.33.0
 websockets>=12.0,<17.0.0
 ddgs>=8.0.0  # successor of duckduckgo-search (renamed upstream)
+beautifulsoup4>=4.12.0  # page text for research, web search and image download
+defusedxml>=0.7.1       # safe XML parsing for RSS feeds (falls back to the stdlib parser without it)
+segno>=1.6.0            # QR codes, pure Python
 
 # Environment & Config
 python-dotenv>=1.2.2
 
-# Image Processing
+# Image Processing / 3D models (numpy is imported at module level by core/modeling3d.py and molecule3d.py)
 pillow>=12.3.0
+numpy>=2.0.0
 pytesseract>=0.3.10
 
 # PDF Reading (pypdf is BSD-3-Clause, compatible with this project's MIT license)
@@ -52,33 +59,20 @@ edge-tts>=7.0.0  # neural TTS voices (natural)
 # Async Support
 nest-asyncio>=1.5.8
 
-# Optional: Vector Store (for semantic memory) — enables ChromaDB in core/vector_store.py
-chromadb>=0.4.0,<2.0.0
-onnxruntime>=1.17.0
-
 # REST/SSE API bridge (interface/api_server.py) + its test client
 fastapi>=0.110.0,<1.0.0
 uvicorn>=0.27.0,<1.0.0
 httpx>=0.27.0,<1.0.0
-
-# Agentic Framework
-langgraph>=0.0.299,<2.0.0
-
-# Optional: Docker Sandbox — enables isolated code exec in sandbox/executor.py
-docker>=7.0.0
 
 # Optional: Enhanced VAD — boosts speech detection in interface/voice.py
 # webrtcvad is deprecated upstream; webrtcvad-wheels provides the same `webrtcvad` import.
 webrtcvad-wheels>=2.0.10
 
 # --- Major-upgrade notes (do NOT bump these without migration work) ---
-# chromadb 0.x -> 1.x: PersistentClient + embedding-function API changed; the
-#   bundled code targets 1.x (env runs 1.5.5). Anyone pinned to 0.x must migrate
-#   `context/flexie_memory/` and re-test core/vector_store.py.
-# langgraph 0.0.x -> 1.x: StateGraph/checkpoint API rewritten; env runs 1.0.10
-#   but core/agent_loop.py still assumes the old API — rewrite before relying on it.
-# google-genai 1.x -> 2.x: Client/models.generate_content + interactions API;
-#   core/brain.py targets 1.x (`genai.Client(api_key=...)`).
+# chromadb: see requirements-optional.txt.
+# langgraph: removed (2026-12-12) together with the unused core/agent_loop.py.
+# google-genai / anthropic 2.x: Flexie only uses genai.Client(api_key=..., http_options=HttpOptions(timeout=...)),
+#   models.generate_content and anthropic.Anthropic(...).messages.create, which 2.x keeps; tested 2026-12-12.
 # websockets 12 -> 15+: legacy `serve` callback signature removed; the bridge
 #   uses single-arg `ws_handler(websocket)`, which matches the new API.
 # playwright 1.52 -> 1.6x: run `playwright install chromium` after bumping and

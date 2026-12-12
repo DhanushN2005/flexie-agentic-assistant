@@ -1,0 +1,28 @@
+# Flexie - optional extras. Each one is heavy (RAM, disk or CPU) and Flexie works without it:
+# the feature switches itself on when the package is installed.
+#   .venv\Scripts\python -m pip install -r requirements-optional.txt      (or pick single lines)
+
+# Semantic vector memory (core/vector_store.py). Without it, memory search uses SQLite FTS5 + keyword ranking.
+# Uses ~200-400 MB RAM once loaded; with Ollama's nomic-embed-text the embedding model runs in Ollama instead.
+chromadb>=1.0.0,<2.0.0
+onnxruntime>=1.17.0
+
+# Offline speech recognition (FLEXIE_STT=local). faster-whisper is preferred; vosk is the small fallback.
+faster-whisper>=1.0.0
+vosk>=0.3.45
+
+# Docker sandbox for untrusted code (sandbox/executor.py).
+docker>=7.0.0
+
+# RSS / Atom feeds with full feed parsing (feed_add, feed_news). Without it a small built-in parser is used.
+feedparser>=6.0.0
+
+# Google Calendar API ("connect google calendar"); without it events open as pre-filled pages.
+google-api-python-client>=2.100.0
+google-auth-oauthlib>=1.2.0
+
+# Molecules from SMILES (PubChem works without it).
+rdkit>=2024.3.1
+
+# GPU stats on the dashboard (NVIDIA only).
+nvidia-ml-py>=12.0.0

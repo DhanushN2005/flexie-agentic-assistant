@@ -149,7 +149,7 @@
 {"task_id": "route-149", "query": "how do i delete a file", "expected": "search"}
 {"task_id": "route-150", "query": "tell me a dad joke", "expected": "jokes"}
 {"task_id": "route-151", "query": "what is the capital of japan", "expected": "search"}
-{"task_id": "route-152", "query": "what model are you using", "expected": "awareness"}
+{"task_id": "route-152", "query": "what model are you using", "expected": "model_status"}
 {"task_id": "route-153", "query": "why did that fail", "expected": "awareness"}
 {"task_id": "route-154", "query": "what did you just do", "expected": "awareness"}
 {"task_id": "route-155", "query": "are you listening", "expected": "awareness"}

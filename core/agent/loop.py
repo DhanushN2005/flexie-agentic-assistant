@@ -39,8 +39,10 @@ MAX_TRANSCRIPT_CHARS = 6000
 SYSTEM_PROMPT = (
     "You are the planning brain of Flexie, a Windows desktop assistant. You decide what to do for the user's request "
     "by calling tools, one step at a time, and you reply with ONE JSON object per turn and nothing else.\n"
-    "Formats: {\"tool\": name, \"args\": {...}} | {\"final\": \"short spoken answer\"} | {\"ask\": \"one short question\"} | "
-    "{\"chat\": true}\n"
+    "Formats: {\"tool\": name, \"args\": {...}} | {\"tools\": [{\"tool\": name, \"args\": {...}}, ...]} | "
+    "{\"final\": \"short spoken answer\"} | {\"ask\": \"one short question\"} | {\"chat\": true}\n"
+    "Use {\"tools\": [...]} only for up to 4 independent look-ups (mail_search, mail_read, mail_sent_check, current_time, "
+    "waiting_for) that you need at the same time; they run in parallel. Anything that changes something is one call per turn.\n"
     "Rules:\n"
     "1. Work out what the user MEANS even when they use none of the usual words. A request to start a video call is "
     "meet_new; a request to put something in the calendar is calendar_event; 'have I mailed X' is mail_sent_check.\n"
@@ -108,8 +110,12 @@ def parse_action(text: str) -> dict | None:
             continue
         if not isinstance(obj, dict):
             continue
+        from core.agent.schemas import validate_action_dict
+        validated = validate_action_dict(obj)
+        if validated is not None:
+            return validated
         if isinstance(obj.get("tool"), str) or isinstance(obj.get("final"), str) or isinstance(obj.get("ask"), str) \
-                or obj.get("chat") is True:
+                or obj.get("chat") is True or (isinstance(obj.get("tools"), list) and obj["tools"]):
             return obj
     return None
 
@@ -427,6 +433,18 @@ def run(orch, text: str, tools: dict[str, Tool] | None = None, brain=None, trans
             _say(orch, question)
             return AgentResult(True, "ask")
 
+        # Parallel read-only look-ups: {"tools": [{"tool": ..., "args": ...}, ...]} (at most MAX_BATCH, all risk "read").
+        if isinstance(action.get("tools"), list) and not isinstance(action.get("tool"), str):
+            problem = _run_read_batch(orch, tools, action["tools"], transcript, guard)
+            if problem == "loop":
+                _say(orch, "I keep getting the same result, so I stopped instead of looping. Can you say it a different way?")
+                return AgentResult(True, "loop")
+            if problem:
+                transcript.append(f"OBSERVATION: error - {problem}")
+            if _stopped(orch, epoch):
+                return AgentResult(True, "stopped")
+            continue
+
         name = action.get("tool")
         tool = tools.get(name)
         transcript.append("ASSISTANT: " + json.dumps({"tool": name, "args": action.get("args", {})})[:600])
@@ -490,3 +508,63 @@ def run(orch, text: str, tools: dict[str, Tool] | None = None, brain=None, trans
 
     _say(orch, "I could not finish that within the step limit. Tell me what is still missing and I will continue.")
     return AgentResult(True, "max_steps")
+
+
+MAX_BATCH = 4
+
+
+def _run_read_batch(orch, tools: dict[str, Tool], batch: list, transcript: list[str], guard: LoopGuard) -> str:
+    """Run up to MAX_BATCH read-only tool calls in parallel and append their observations.
+
+    Returns '' when they ran, 'loop' when the loop guard wants the run ended, or a message for the model explaining why
+    nothing ran (a non-read tool, an unknown tool, bad arguments or too many calls). Nothing that changes the user's
+    machine or sends anything can run here: those stay one call per turn, through the normal checks."""
+    from concurrent.futures import ThreadPoolExecutor
+    if len(batch) > MAX_BATCH:
+        return f"at most {MAX_BATCH} calls in one 'tools' list"
+    calls = []
+    for item in batch:
+        if not isinstance(item, dict) or not isinstance(item.get("tool"), str):
+            return "each entry in 'tools' must be {\"tool\": name, \"args\": {...}}"
+        name = item["tool"]
+        tool = tools.get(name)
+        if tool is None:
+            return f"unknown tool '{name}'. Tools: {', '.join(tools)}"
+        if tool.risk != "read":
+            return f"'{name}' changes something, so it cannot be batched: call it on its own"
+        ok, args, err = validate_args(tool, item.get("args"))
+        if not ok:
+            return f"{name}: {err}"
+        calls.append((name, tool, args))
+    transcript.append("ASSISTANT: " + json.dumps({"tools": [{"tool": n, "args": a} for n, _, a in calls]})[:600])
+    runnable = []
+    for name, tool, args in calls:
+        verdict = guard.check(name, args, tool)
+        if verdict.blocked:
+            if guard.should_abort():
+                return "loop"
+            transcript.append(f"OBSERVATION ({name}): {verdict.message}")
+        else:
+            runnable.append((name, tool, args))
+
+    def run_one(call):
+        name, tool, args = call
+        try:
+            res = tool.fn(orch, args)
+            return res if isinstance(res, ToolResult) else ToolResult(True, str(res))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("tool %s crashed: %s: %s", name, type(e).__name__, e)
+            return ToolResult(False, f"the tool crashed: {type(e).__name__}: {e}")
+
+    if runnable:
+        with ThreadPoolExecutor(max_workers=len(runnable), thread_name_prefix="agent-read") as pool:
+            results = list(pool.map(run_one, runnable))
+        for (name, _tool, _args), res in zip(runnable, results, strict=True):
+            safe, sigs = injection.sanitize(res.text[:MAX_OBSERVATION], f"tool {name}")
+            if sigs:
+                try:
+                    orch._agent_tainted = True
+                except Exception:  # noqa: BLE001
+                    pass
+            transcript.append(f"OBSERVATION ({name}): {'ok' if res.ok else 'error'} - {safe}")
+    return ""

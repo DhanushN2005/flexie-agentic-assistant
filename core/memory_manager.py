@@ -248,6 +248,8 @@ class MemoryManager:
                     metadata TEXT
                 )
             """)
+            self._fts_enabled = self._ensure_fts(conn)
+            self._vec_enabled = self._ensure_vec(conn)
             cols = {r[1] for r in conn.execute("PRAGMA table_info(memories)").fetchall()}
             if "vfmt" not in cols:
                 # vfmt=1: value column is always JSON-encoded. 0 = legacy (strings were stored raw).
@@ -394,6 +396,93 @@ class MemoryManager:
                 conn.executemany("DELETE FROM memories WHERE key = ?", [(k,) for k in keys])
         except Exception as e:
             self.logger.warning(f"[MEMORY] Failed to delete {len(keys)} entries: {e}")
+
+    @staticmethod
+    def _ensure_fts(conn) -> bool:
+        """Full-text index over memories, kept in step by triggers so every write path (single save, full sync, forget,
+        expiry) updates it and a forgotten memory can never be found through it. Returns False without FTS5."""
+        try:
+            conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(key, value)")
+            conn.executescript("""
+                CREATE TRIGGER IF NOT EXISTS memories_fts_ai AFTER INSERT ON memories BEGIN
+                    DELETE FROM memories_fts WHERE key = new.key;
+                    INSERT INTO memories_fts(key, value) VALUES (new.key, new.value);
+                END;
+                CREATE TRIGGER IF NOT EXISTS memories_fts_au AFTER UPDATE ON memories BEGIN
+                    DELETE FROM memories_fts WHERE key = old.key;
+                    INSERT INTO memories_fts(key, value) VALUES (new.key, new.value);
+                END;
+                CREATE TRIGGER IF NOT EXISTS memories_fts_ad AFTER DELETE ON memories BEGIN
+                    DELETE FROM memories_fts WHERE key = old.key;
+                END;
+            """)
+            # INSERT OR REPLACE removes the old row without firing the delete trigger, and rows written before the
+            # index existed are missing: rebuild whenever the index and the table disagree.
+            n_fts = conn.execute("SELECT count(*) FROM memories_fts").fetchone()[0]
+            n_mem = conn.execute("SELECT count(*) FROM memories").fetchone()[0]
+            if n_fts != n_mem:
+                conn.execute("DELETE FROM memories_fts")
+                conn.execute("INSERT INTO memories_fts(key, value) SELECT key, value FROM memories")
+            return True
+        except Exception:  # noqa: BLE001  (SQLite built without FTS5)
+            return False
+
+    @staticmethod
+    def _ensure_vec(conn) -> bool:
+        """Load sqlite-vec and ensure memories_vec table exists (returns False if unavailable)."""
+        try:
+            import contextlib
+
+            import sqlite_vec
+            shared = getattr(conn, "_s", None)
+            raw = shared.get() if shared is not None else conn
+            lock = shared.lock if shared is not None else contextlib.nullcontext()
+            with lock:
+                raw.enable_load_extension(True)
+                sqlite_vec.load(raw)
+                raw.enable_load_extension(False)
+                raw.execute("CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(key TEXT PRIMARY KEY, embedding float[384])")
+                raw.commit()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _vec_rank_keys(self, query: str, limit: int = 20) -> set[str]:
+        """Return keys matched by sqlite-vec semantic distance if vec table + embedder are ready."""
+        if not getattr(self, "_vec_enabled", False) or not query:
+            return set()
+        embedder = getattr(self, "_vec_embedder", None)
+        if embedder is None:
+            return set()
+        try:
+            import sqlite_vec
+            qvec = list(embedder.embed([query]))[0].tolist()
+            with self._db() as conn:
+                rows = conn.execute(
+                    "SELECT key FROM memories_vec WHERE embedding MATCH ? ORDER BY distance LIMIT ?",
+                    (sqlite_vec.serialize_float32(qvec), limit),
+                ).fetchall()
+            return {r[0] for r in rows}
+        except Exception:
+            return set()
+
+    def _fts_rank_keys(self, query: str, limit: int = 20) -> set[str]:
+        """Return keys matched by SQLite FTS5 bm25 ranking (empty set if unavailable)."""
+        if not getattr(self, "_fts_enabled", False):
+            return set()
+        tokens = re.findall(r"[A-Za-z0-9_]+", query or "")
+        if not tokens:
+            return set()
+        fts_query = " OR ".join(f'"{t}"' for t in tokens[:8])
+        try:
+            with self._db() as conn:
+                rows = conn.execute(
+                    "SELECT key FROM memories_fts WHERE memories_fts MATCH ? ORDER BY bm25(memories_fts) LIMIT ?",
+                    (fts_query, limit),
+                ).fetchall()
+            return {r[0] for r in rows}
+        except Exception:
+            return set()
 
     def _save(self):
         """Persist memories to database (full sync; prefer _save_entry for single rows)."""
@@ -547,9 +636,13 @@ class MemoryManager:
                 best = heapq.nlargest(limit * 3 + 3, ranked)
                 # key-match bonus is applied to the short list only (cheap)
                 rescored = []
+                fts_hits = self._fts_rank_keys(query, limit * 2)
+                vec_hits = self._vec_rank_keys(query, limit * 2)
                 for sc, k in best:
                     bonus = 0.25 if any(t in tok[k][1] for t in qtok) else 0.0
-                    rescored.append((sc + bonus * meta[k][0], k))
+                    fts_bonus = 0.20 if k in fts_hits else 0.0
+                    vec_bonus = 0.25 if k in vec_hits else 0.0
+                    rescored.append((sc + (bonus + fts_bonus + vec_bonus) * meta[k][0], k))
                 rescored.sort(reverse=True)
                 top = [self._entries[k] for _, k in rescored[:limit] if k in self._entries]
             if not top and query_lower and len(query_lower) <= 120:

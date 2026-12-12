@@ -42,6 +42,8 @@ def maybe_handle(orch, cmd: str, c: str, intent: str, confidence: float, is_subc
     """True when the agent fully handled the command. False: carry on with the keyword path, unchanged."""
     mode = agent_mode()
     forced = None
+    if not is_subcommand and depth == 0 and source == "user":
+        _translator_shadow(orch, cmd, intent, confidence)
     if mode != "off":
         forced = _laya_stage(orch, cmd, c, intent, confidence, is_subcommand, depth, source)
         if forced is not None and forced.do == "laya" and forced.intent:
@@ -112,6 +114,21 @@ def _ensure_sidecar() -> None:
         sidecar.ensure_running()
     except Exception as e:  # noqa: BLE001
         logger.debug("laya sidecar check failed: %s", e)
+
+
+def _translator_shadow(orch, cmd: str, intent: str, confidence: float) -> None:
+    """FLEXIE_TRANSLATOR=shadow: translate in the background and log it beside the router's choice. Changes nothing."""
+    from core.agent import translator
+    if translator.mode() != "shadow" or len((cmd or "").strip()) < 3:
+        return
+
+    def route(command: str):
+        i, conf, _auth = orch._resolve_route(command.lower())
+        return i, conf
+
+    def work():
+        translator.log_shadow(cmd, translator.translate(cmd, route), intent, confidence)
+    threading.Thread(target=work, daemon=True, name="translator-shadow").start()
 
 
 def _translator_stage(orch, cmd: str, c: str):

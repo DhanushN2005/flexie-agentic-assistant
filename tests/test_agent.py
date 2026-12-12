@@ -588,3 +588,35 @@ def test_action_request_with_unverified_final_is_nudged_to_call_a_tool():
     o = FakeOrch(brain)
     r = run(o, "please lock my screen", tools={"t": tool("t", lambda orch, a: ToolResult(True, "locked"))})
     assert r.handled and o.spoken == ["Locked."] and "nothing was done" in brain.prompts[1]
+
+
+# ───────────── parallel read-only batches ─────────────
+def test_batch_of_read_tools_runs_all_and_reports_each():
+    seen = []
+    tools = {"a": tool("a", lambda o, a: seen.append("a") or ToolResult(True, "A-result")),
+             "b": tool("b", lambda o, a: seen.append("b") or ToolResult(True, "B-result"))}
+    brain = FakeBrain({"tools": [{"tool": "a", "args": {}}, {"tool": "b", "args": {}}]}, {"final": "Both done."})
+    orch = FakeOrch(brain)
+    res = run(orch, "check a and b", tools=tools, brain=brain)
+    assert res.status == "final" and sorted(seen) == ["a", "b"]
+    assert "A-result" in brain.prompts[-1] and "B-result" in brain.prompts[-1]
+
+
+def test_batch_refuses_a_tool_that_changes_something():
+    ran = []
+    tools = {"a": tool("a", lambda o, a: ran.append("a") or ToolResult(True, "x")),
+             "send": tool("send", lambda o, a: ran.append("send") or ToolResult(True, "sent"), risk="stage")}
+    brain = FakeBrain({"tools": [{"tool": "a", "args": {}}, {"tool": "send", "args": {}}]}, {"final": "ok"})
+    orch = FakeOrch(brain)
+    run(orch, "do it", tools=tools, brain=brain)
+    assert ran == []                                   # nothing in a refused batch runs
+    assert "cannot be batched" in brain.prompts[-1]
+
+
+def test_batch_parse_and_size_limit():
+    assert parse_action('{"tools": [{"tool": "a"}]}') is not None
+    assert parse_action('{"tools": []}') is None
+    tools = {"a": tool("a", lambda o, a: ToolResult(True, "x"))}
+    brain = FakeBrain({"tools": [{"tool": "a", "args": {"n": i}} for i in range(5)]}, {"final": "ok"})
+    run(FakeOrch(brain), "many", tools=tools, brain=brain)
+    assert "at most 4" in brain.prompts[-1]

@@ -137,6 +137,17 @@ class FlexieOrchestrator:
         self.capability_registry = CapabilityRegistry()
         self.execution_graph = ExecutionGraph()
         self.adaptive_router = AdaptiveRouter()
+        # Embedding-based router for loose phrasings. Opt-in (FLEXIE_SEMANTIC_ROUTER=on): it loads an embedding model
+        # (~130 MB download, ~150-250 MB RAM) and has not been measured on the paraphrase / hard evals yet.
+        self.semantic_router = None
+        try:
+            from core.semantic_router import enabled as _semantic_enabled
+            if _semantic_enabled():
+                from core.semantic_router import LocalSemanticRouter
+                self.semantic_router = LocalSemanticRouter()
+                self.semantic_router.start_async()
+        except Exception:  # noqa: BLE001
+            self.semantic_router = None
         self.trace_collector = TraceCollector()
         self.workflow = WorkflowExecutor(self)
         # LRU route cache: skips regex+LLM routing for recently-seen commands.
@@ -831,6 +842,12 @@ class FlexieOrchestrator:
         self._route_cache[c] = (intent, confidence)
 
         if confidence < 0.8:
+            sr = getattr(self, "semantic_router", None)
+            if sr is not None and sr.is_ready():
+                s_intent, s_score = sr.route(c)
+                if s_intent:
+                    self.logger.debug(f"[SEMANTIC ROUTER] '{c}' -> {s_intent} ({s_score:.2f})")
+                    return s_intent, min(0.89, s_score), False
             lr = getattr(self, "learning", None)
             hint = lr.route_hint(c) if lr is not None else None       # confirmed correction: advisory, capped at 0.9, never authoritative
             if hint:

@@ -457,7 +457,7 @@ class Brain:
         return "openai"
 
     # ------------------------------------------------------------------ single-provider calls
-    def _ask_openai_compatible(self, client, model: str, prompt: str, sys_p: str, max_tokens: int | None = None, history=None) -> str | None:
+    def _ask_openai_compatible(self, client, model: str, prompt: str, sys_p: str, max_tokens: int | None = None, history=None, json_mode: bool = False) -> str | None:
         """One OpenAI-style call (OpenAI, DeepSeek, Mistral, Groq). None on error or empty reply."""
         if not client:
             return None
@@ -473,8 +473,17 @@ class Brain:
             kwargs = dict(model=model, messages=messages, timeout=self._request_timeout())
             if max_tokens is not None:
                 kwargs["max_tokens"] = max_tokens
+            if json_mode:
+                kwargs["response_format"] = {"type": "json_object"}
             with track_llm(label, model, messages=kwargs["messages"]) as call:
-                resp = client.chat.completions.create(**kwargs)
+                try:
+                    resp = client.chat.completions.create(**kwargs)
+                except Exception as fmt_err:
+                    if json_mode and "response_format" in str(fmt_err).lower():
+                        kwargs.pop("response_format", None)
+                        resp = client.chat.completions.create(**kwargs)
+                    else:
+                        raise
                 text = resp.choices[0].message.content
                 if not text or not text.strip():
                     # e.g. Groq reasoning tokens consumed max_tokens: an empty reply is a failure
@@ -789,7 +798,7 @@ class Brain:
             # (name, call) in fallback order, only for providers that have a client. Each call returns
             # text or None and never raises.
             def _oc(client, model):
-                fn = lambda: self._ask_openai_compatible(client, model, prompt, sys_p, max_tokens, history)  # noqa: E731
+                fn = lambda: self._ask_openai_compatible(client, model, prompt, sys_p, max_tokens, history, json_mode=(validate is not None))  # noqa: E731
                 fn.fb_model = model                     # lets the cooldown filter below see provider+model
                 return fn
 
@@ -1071,16 +1080,6 @@ class Brain:
                          history=history, skip_local=local_listed)
         yield reply
 
-    def react(self, prompt: str, tool_registry=None, max_steps: int = 5) -> str:
-        """Run a ReAct agent loop — reason, act with tools, observe, reflect."""
-        try:
-            from core.agent_loop import ReActAgent
-            agent = ReActAgent(tool_registry=tool_registry, max_steps=max_steps)
-            return agent.run(prompt)
-        except Exception as e:
-            logging.debug("[core/brain.py:react] Swallowed exception: %s: %s", type(e).__name__, e)
-            return f"Agent error: {e}. Falling back to direct response."
-
     # ------------------------------------------------------------------ local (Ollama)
     def _ask_local_engine(self, prompt: str, sys_p: str, max_tokens: int | None, history=None, timeout: float | None = None) -> str | None:
         """Ask the local Ollama engine through the inference registry.
@@ -1152,7 +1151,9 @@ class Brain:
         Errors PROPAGATE (the caller decides whether a fallback is still safe); an empty stream is
         recorded as a failure so the caller can fall back to the non-streaming path.
         """
-        payload = {"model": model, "messages": messages, "stream": True, "options": {"temperature": temperature}}
+        from core.inference.ollama import keep_alive, light_options
+        payload = {"model": model, "messages": messages, "stream": True, "keep_alive": keep_alive(),
+                   "options": {"temperature": temperature, **light_options()}}
         req = Request(f"{self._ollama_base()}/api/chat", data=json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json"})
         streamed: list[str] = []

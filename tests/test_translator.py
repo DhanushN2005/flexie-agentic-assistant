@@ -123,3 +123,34 @@ def test_compound_requests_skip_the_translator(monkeypatch):
     monkeypatch.setenv("FLEXIE_TRANSLATOR", "on")
     monkeypatch.setattr(translator, "translate", lambda *a, **k: pytest.fail("must not be called"))
     assert agent._translator_stage(_orch(), "check my mail and then summarize the first one", "check my mail and then summarize the first one") is None
+
+
+# ───────────── invented details and shadow mode ─────────────
+@pytest.mark.parametrize("user, cmd", [
+    ("note that the meeting moved", "remind me to meet tomorrow at 5 pm"),
+    ("email bro", "send an email to my boss saying hello"),
+    ("search", "search my mail for python projects"),
+    ("bhai batry kitni h", "what is 25 plus 18"),
+])
+def test_a_command_with_invented_details_is_rejected(user, cmd):
+    assert translator.invented_detail(user, cmd)
+
+
+@pytest.mark.parametrize("user, cmd", [
+    ("turn the brightness up to one hundred", "set brightness to 100"),
+    ("solar panes", "wikipedia solar panels"),
+    ("remind me tomorrow at 5 pm to call mom", "remind me to call mom tomorrow at 5 pm"),
+    ("tell my boss i am late", "send an email to my boss saying i am late"),
+])
+def test_details_the_user_gave_are_allowed(user, cmd):
+    assert translator.invented_detail(user, cmd) == ""
+
+
+def test_shadow_mode_and_log(monkeypatch, tmp_path):
+    monkeypatch.setenv("FLEXIE_TRANSLATOR", "shadow")
+    assert translator.mode() == "shadow"
+    log = tmp_path / "shadow.jsonl"
+    translator.log_shadow("loud", translator.Verdict("cmd", "mute", 0.2, "verified"), "media", 0.5, path=str(log))
+    import json as _json
+    row = _json.loads(log.read_text(encoding="utf-8"))
+    assert row["kind"] == "cmd" and row["command"] == "mute" and row["router"] == ["media", 0.5]

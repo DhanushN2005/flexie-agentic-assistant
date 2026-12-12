@@ -50,14 +50,16 @@ def _req_lines():
 def test_upper_bound_pins():
     text = "\n".join(_req_lines())
     for pin in ("playwright>=1.52.0,<2.0.0",
-                "google-genai>=1.0.0,<2.0.0",
-                "groq>=0.4.0,<1.0.0",
+                "google-genai>=1.0.0,<3.0.0",
+                "groq>=0.4.0,<2.0.0",
                 "openai>=1.30.0,<3.0.0",
-                "anthropic>=0.40.0,<1.0.0",
-                "websockets>=12.0,<17.0.0",
-                "chromadb>=0.4.0,<2.0.0",
-                "langgraph>=0.0.299,<2.0.0"):
+                "anthropic>=0.40.0,<3.0.0",
+                "websockets>=12.0,<17.0.0"):
         assert pin in text, pin
+    optional = pathlib.Path("requirements-optional.txt").read_text(encoding="utf-8")
+    assert "chromadb>=1.0.0,<2.0.0" in optional                 # heavy: optional, not core
+    packages = [ln for ln in _req_lines() if ln.strip() and not ln.strip().startswith("#")]
+    assert not any(ln.lower().startswith(("langgraph", "chromadb")) for ln in packages)  # removed / optional
 
 
 def test_webrtcvad_replaced():
@@ -70,7 +72,7 @@ def test_webrtcvad_replaced():
 
 def test_major_upgrade_notes_present():
     text = pathlib.Path("requirements.txt").read_text(encoding="utf-8")
-    assert "Major-upgrade notes" in text and "chromadb 0.x -> 1.x" in text
+    assert "Major-upgrade notes" in text and "requirements-optional.txt" in text
 
 
 # --- 14. docs drift ---

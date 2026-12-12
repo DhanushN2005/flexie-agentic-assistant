@@ -136,6 +136,18 @@ VAD_MIC_SAMPLE_RATE = 16000     # preferred rate: Google ASR + webrtcvad optimum
 OFFLINE_RETRY_MAX_SECONDS = _env_number("FLEXIE_OFFLINE_RETRY_MAX_SECONDS", 6.0)
 
 
+_BARGE_IN = re.compile(r"^(?:(?:hey |ok |okay )?flexie[ ,]*)?(?:please )?(?:stop(?: it| talking| that)?|cancel(?: that| it)?|"
+                       r"never ?mind|quiet|be quiet|shut up|enough|pause|wait|hold on)(?: please| flexie)?[.!]?$", re.I)
+
+
+def is_barge_in_phrase(heard: str, speaking: str = "") -> bool:
+    """True when ``heard`` is a short stop phrase from the user and not an echo of what Flexie is saying."""
+    h = re.sub(r"\s+", " ", (heard or "").lower()).strip()
+    if not h or len(h.split()) > 4 or not _BARGE_IN.match(h):
+        return False
+    return h.rstrip(".!") not in re.sub(r"\s+", " ", (speaking or "").lower())
+
+
 class VoiceInterface:
     # Class-level defaults so partially-constructed instances (tests) stay safe.
     interrupt_speech = False
@@ -189,6 +201,8 @@ class VoiceInterface:
         self._neural_disabled = False
         # suppress_asr: set True externally (e.g. YouTube playing) to skip ASR on VAD hits
         self.suppress_asr = False
+        # Optional full-duplex barge-in: allow stop/wake words to interrupt active TTS
+        self.barge_in_enabled = os.getenv("FLEXIE_VOICE_BARGE_IN", "0").strip().lower() in ("1", "true", "yes", "on")
         # post-TTS silence buffer end time: keep VAD muted briefly after speech finishes
         self._speak_end_time = 0.0
 
@@ -505,6 +519,7 @@ class VoiceInterface:
 
                     self.is_speaking = True
                     self._speak_start_time = time.time()
+                    self._speaking_text = text
 
                     # Neural-first with automatic offline fallback ONLY on failure; a
                     # user interruption must never replay the sentence in SAPI.
@@ -842,7 +857,9 @@ class VoiceInterface:
                     _post_speak_mute = (
                         time.time() - getattr(self, '_speak_end_time', 0) < 0.4
                     )
-                    if getattr(self, 'is_speaking', False) or _post_speak_mute:
+                    _barge_listen = (getattr(self, 'barge_in_enabled', False) and not _post_speak_mute
+                                     and getattr(self, 'is_speaking', False))
+                    if (getattr(self, 'is_speaking', False) or _post_speak_mute) and not _barge_listen:
                         # Hard mute: prevent feedback loop - but with timeout to avoid stuck mute.
                         # The guard is deliberately generous (30s): real TTS replies can take
                         # 10-25s, and force-unmuting mid-reply makes the AI hear itself.
@@ -1082,6 +1099,20 @@ class VoiceInterface:
 
             # Media is playing: still listen (the old behaviour dropped every word), but only accept speech that
             # is addressed to Flexie or is a short control command. Song lyrics are discarded.
+            # Barge-in (FLEXIE_VOICE_BARGE_IN=1): the mic stays open while Flexie talks. Without echo cancellation the
+            # mic also hears Flexie, so during speech only a short stop phrase that is not in the sentence being spoken
+            # is accepted; everything else heard then is discarded (it is most likely Flexie's own voice).
+            _queue = getattr(self, "speech_queue", None)
+            if recognized_text and getattr(self, "barge_in_enabled", False) and (
+                    getattr(self, "is_speaking", False) or (_queue is not None and not _queue.empty())):
+                if is_barge_in_phrase(recognized_text, getattr(self, "_speaking_text", "")):
+                    logging.info(f"VAD [Barge-in]: '{recognized_text}' interrupts speech")
+                    self.stop()
+                    self.send_to_ui("PARTIAL", recognized_text)
+                    return recognized_text
+                logging.info(f"VAD [Barge-in]: ignoring '{recognized_text}' heard while speaking")
+                self.send_to_ui("STATE", "IDLE")
+                return ""
             if recognized_text and getattr(self, "suppress_asr", False) and not self._is_command_while_media(recognized_text):
                 logging.info(f"VAD [Media filter]: ignoring '{recognized_text}' (not addressed to Flexie)")
                 self.send_to_ui("STATE", "IDLE")

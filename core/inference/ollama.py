@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.request
 from typing import Any
@@ -74,6 +75,23 @@ def _estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
+
+def keep_alive() -> str:
+    """How long Ollama keeps the model in memory after a call (FLEXIE_OLLAMA_KEEP_ALIVE, default 2m; Ollama's own
+    default is 5m). Short keeps RAM/VRAM free between commands; the cost is a reload (a second or two) after a pause."""
+    return os.environ.get("FLEXIE_OLLAMA_KEEP_ALIVE", "2m").strip() or "2m"
+
+
+def light_options() -> dict:
+    """CPU limit for local generation: FLEXIE_OLLAMA_THREADS, default half the logical cores (at least 2), so a local
+    answer never pins every core while the user works. Empty dict when the user set 0 (Ollama decides)."""
+    raw = os.environ.get("FLEXIE_OLLAMA_THREADS", "").strip()
+    try:
+        threads = int(raw) if raw else max(2, (os.cpu_count() or 4) // 2)
+    except ValueError:
+        threads = max(2, (os.cpu_count() or 4) // 2)
+    return {"num_thread": threads} if threads > 0 else {}
+
 class OllamaEngine(InferenceEngine):
     engine_id = "ollama"
 
@@ -107,7 +125,8 @@ class OllamaEngine(InferenceEngine):
             "model": chosen_model,
             "messages": messages,
             "stream": False,
-            "options": {"temperature": temperature, "num_predict": max_tokens},
+            "keep_alive": keep_alive(),
+            "options": {"temperature": temperature, "num_predict": max_tokens, **light_options()},
         }
         started = time.perf_counter()
         request = urllib.request.Request(

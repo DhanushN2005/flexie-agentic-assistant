@@ -965,13 +965,16 @@ Scheduler `engines/automation.py:54` checks every 60s, triggers `orch.cmd_queue.
 ## Getting Started
 
 ```bash
-# 1. Python 3.10+
-python -m venv venv
-venv\Scripts\activate
+# 1. Python 3.12 recommended (3.10 reached end of life in Oct 2026; 3.10+ still works)
+py -3.12 -m venv .venv
+.venv\Scripts\activate
 
-# 2. Install deps (auto on first run via utils/installer.py:29)
+# 2. Install the lightweight core (auto on first run via utils/installer.py:29)
 pip install -r requirements.txt
-# Optional: pip install chromadb webrtcvad docker
+# Heavy extras are optional and switch themselves on when installed (each line in the file says what it costs):
+#   semantic vector memory (chromadb + onnxruntime, ~200-400 MB RAM), offline speech (faster-whisper / vosk),
+#   Docker sandbox, Google Calendar API, RDKit, full RSS parsing
+# pip install -r requirements-optional.txt     (or single lines from it)
 # REST API deps (fastapi, uvicorn, httpx) are already in requirements.txt
 
 # 3. Playwright
@@ -1024,6 +1027,10 @@ python interface/api_server.py  # http://localhost:8768
 | `FLEXIE_LLM_REQUEST_TIMEOUT` | `7` s | Per-request provider timeout (Gemini is raised to ≥ 15 s) |
 | `FLEXIE_LOCAL_FIRST` | `1` | Try local Ollama before cloud providers |
 | `FLEXIE_ENGINE` | `auto` | Preferred inference engine (`auto`, `ollama`, `brain`) |
+| `FLEXIE_OLLAMA_KEEP_ALIVE` | `2m` | How long Ollama keeps a model in memory after a call (Ollama's own default is 5m). Shorter frees RAM/VRAM sooner; the next call reloads it |
+| `FLEXIE_OLLAMA_THREADS` | half the cores (min 2) | CPU threads for local generation, so a local answer never pins every core. `0` lets Ollama decide |
+| `FLEXIE_TRANSLATOR` | `off` | Local fine-tuned phrase-to-command model: `off`, `shadow` (log only; summary with `python -m evals.translator_shadow_report`), `on`, or `auto` (on when the model is installed in Ollama) |
+| `FLEXIE_VOICE_BARGE_IN` | off | Keep the mic open while Flexie speaks so "stop" / "cancel" / "be quiet" interrupt it. Without echo cancellation only short stop phrases are accepted during speech; headphones work best |
 | `FLEXIE_CODING_AGENT_ENABLED` | `1` | Master switch for delegating to Claude Code / Antigravity and for the build gate (see "External Coding Agents") |
 | `FLEXIE_CODING_AGENT_AUTONOMY` | `workspace` | `full` (exact word) lets the agent skip its permission prompts. Operator-only: not settable from voice or the settings API |
 | `FLEXIE_CODING_AGENT_TIMEOUT` / `_BUDGET_USD` / `_ROOT` / `_OPEN_RESULTS` | `900` s / `2.0` / `workspace/agent_projects` / `1` | Hard time limit per run, Claude Code spend cap, where projects are created, open results when done |
@@ -1157,7 +1164,6 @@ These tests use fakes: they do not exercise live models, voice, the extension, a
 - Browser-test the dashboard (approval and API-keys dialogs) and exercise the Qt HUD's Ctrl+Alt+F hotkey and tray menu and the camera hand tracking on a real desktop
 - Decide the PyQt6 (GPL v3 / commercial) licence question for an MIT project
 - Provider hedging (start a second provider if the first is slow) and a dedicated small routing model
-- Remove the unused LangGraph loop (`core/agent_loop.py`)
 - Vision always-on — continuous screen monitoring
 - Docker strict sandbox `sandbox/executor.py` — full isolation for untrusted code
 - Multi-user — shared memory namespaces, per-user permission profiles

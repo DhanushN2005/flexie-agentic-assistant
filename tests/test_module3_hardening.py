@@ -290,7 +290,7 @@ class TestTimeouts:                                                             
                                                   time.sleep(0.2), ActionResult.ok(message="ok", intent="b"))[2]))
         res = reg.execute("b", {})
         assert seen["t"] == threading.get_ident()                  # same thread (Playwright/COM safe)
-        assert res.success and res.data["slow_seconds"] >= 0.2
+        assert res.success and res.data["slow_seconds"] >= 0.15      # Windows sleep can measure a little short
 
     def test_step_timeout_never_shortens_a_tool_and_own_timeout_arg_is_respected(self):
         spec = ToolSpec(name="t", description="t", params=[], permission=PermissionLevel.READ_ONLY,

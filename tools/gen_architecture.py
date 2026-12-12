@@ -96,7 +96,7 @@ CLUSTERS_CORE = {
     "Routing and planning": ["core.router", "core.hybrid_router", "core.adaptive_router", "core.task_classifier", "core.workflow_gatekeeper",
                              "core.workflow_parser", "core.goal_planner", "core.goal_evaluator", "core.dag_planner", "core.workflow_executor",
                              "core.execution_graph", "core.task_critic", "core.agent_arbitrator"],
-    "Execution and tools": ["core.tool_registry", "core.agent_executor", "core.agent_loop", "core.atomic_actions", "core.action_command",
+    "Execution and tools": ["core.tool_registry", "core.agent_executor", "core.atomic_actions", "core.action_command",
                             "core.action_result", "core.coding_tools", "core.browser_and_comm_tools", "core.desktop_control",
                             "core.mcp_adapter", "core.specialists"],
     "LLM and self": ["core.brain", "core.llm_providers", "core.llm_failure", "core.model_hub", "core.persona", "core.self_model"],

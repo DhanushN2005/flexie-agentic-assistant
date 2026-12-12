@@ -252,7 +252,9 @@ def test_run_streaming_delivers_lines_while_the_process_is_still_running():
     res = ca.run_streaming([PY, "-c", code], cwd=os.getcwd(), timeout=20, env=None, cancel=threading.Event(),
                            on_line=lambda ln: seen.append((ln, time.monotonic() - t0)))
     assert res.returncode == 0 and [s[0] for s in seen] == ["first", "second"]
-    assert seen[0][1] < 0.9 < seen[1][1]              # 'first' was handed over before the process finished
+    # 'first' was handed over before the process finished: it arrives well before 'second' (the child sleeps 1 s
+    # between them). Measured relative to each other, so a slow interpreter start on a busy machine does not matter.
+    assert seen[1][1] - seen[0][1] >= 0.6
 
 
 def test_run_streaming_kills_the_process_tree_on_timeout():
