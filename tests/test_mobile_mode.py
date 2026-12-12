@@ -185,7 +185,10 @@ def proc_env(monkeypatch):
     popen_calls = []
     monkeypatch.setattr(mobile.subprocess, "Popen", lambda cmd, **kw: popen_calls.append((cmd, kw)) or FakeProc())
     monkeypatch.setattr(mobile.atexit, "register", lambda *a, **k: None)
-    monkeypatch.setattr(mobile.time, "sleep", lambda s: None)
+    # A private clock for the mobile module only: patching the shared `time` module (as before) also froze the
+    # background threads left by earlier tests, which then spun on a no-op sleep and used up the fake clock.
+    monkeypatch.setattr(mobile, "time", types.SimpleNamespace(sleep=lambda s: None, monotonic=__import__("time").monotonic,
+                                                              time=__import__("time").time))
     yield popen_calls
     mobile._proc = None
 
@@ -197,7 +200,7 @@ def test_ensure_gateway_starts_it_once_with_lan_and_token(proc_env, monkeypatch)
 
     def came_up(*a, **k):
         up["v"] = True
-    monkeypatch.setattr(mobile.time, "sleep", came_up)
+    monkeypatch.setattr(mobile.time, "sleep", came_up)          # mobile.time is the private clock from proc_env
     assert mobile.ensure_gateway(wait=5) is True
     (cmd, kw), = proc_env
     assert cmd[1:] == ["-m", "interface.mobile_gateway", "serve", "--lan", "--port", "8770"]

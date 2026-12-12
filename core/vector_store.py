@@ -162,6 +162,11 @@ class VectorStore:
                 self.logger.info("ChromaDB embeddings initialized.")
             else:
                 self.logger.warning("ChromaDB initialized without a usable embedding backend; RAG disabled.")
+        except ImportError:
+            # chromadb is optional (requirements-optional.txt): not installing it is the lightweight default
+            self.logger.info("ChromaDB not installed (optional); vector memory uses the built-in fallback.")
+            self.rag_available = False
+            self.chroma_client = None
         except Exception as e:
             self.logger.error(f"ChromaDB initialization failed: {e}. Falling back to numpy-based storage.")
             self.rag_available = False

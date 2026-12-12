@@ -170,7 +170,7 @@ def llm_summary(messages: list[dict], llm: Callable[[str], str], max_chars: int 
 
 # ---------------------------------------------------------------------------------------------- public API
 def _key(messages: list[dict], max_chars: int, how: str) -> str:
-    h = hashlib.sha1(f"{how}|{max_chars}".encode())
+    h = hashlib.sha1(f"{how}|{max_chars}".encode(), usedforsecurity=False)  # cache key, not security
     for m in messages:
         h.update(b"\x1e" + str(m.get("role", "")).encode("utf-8", "replace") + b"\x1f"
                  + str(m.get("content", "")).encode("utf-8", "replace"))

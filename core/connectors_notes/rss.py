@@ -33,7 +33,7 @@ def _clean(text: str, cap: int = 200) -> str:
 
 def _item_id(it: dict) -> str:
     key = it.get("id") or it.get("link") or it.get("title") or ""
-    return hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:16]
+    return hashlib.sha1(key.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:16]  # an id, not security
 
 
 def _local(tag: str) -> str:

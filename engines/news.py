@@ -1,6 +1,10 @@
 import logging
 import time
-import xml.etree.ElementTree as ET
+
+try:  # refuses entity tricks (billion laughs, external entities) in a hostile feed
+    import defusedxml.ElementTree as ET  # type: ignore
+except ImportError:  # pragma: no cover - defusedxml is in requirements.txt
+    import xml.etree.ElementTree as ET  # noqa: N814
 
 import requests
 

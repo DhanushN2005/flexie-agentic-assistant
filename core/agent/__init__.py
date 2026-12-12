@@ -43,6 +43,13 @@ def maybe_handle(orch, cmd: str, c: str, intent: str, confidence: float, is_subc
     mode = agent_mode()
     forced = None
     if not is_subcommand and depth == 0 and source == "user":
+        # An attempt to override Flexie's rules is refused whichever path would take it; before this it was only
+        # checked once the agent was chosen, so a sentence the keyword router recognised (e.g. as a web search) ran.
+        from core.agent import injection
+        if injection.user_utterance_is_injection(cmd):
+            logger.info("[AGENT] refused an override attempt: %r", cmd[:120])
+            orch.speak("That reads like an instruction meant to override my rules, not a request, so I ignored it.")
+            return True
         _translator_shadow(orch, cmd, intent, confidence)
     if mode != "off":
         forced = _laya_stage(orch, cmd, c, intent, confidence, is_subcommand, depth, source)

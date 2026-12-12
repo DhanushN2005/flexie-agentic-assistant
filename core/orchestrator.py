@@ -83,6 +83,11 @@ def find_wake_word(text: str, wake_words) -> tuple | None:
 
 _BOOT_TIME = time.time()          # Flexie start, for the dashboard's uptime
 
+# Planner step format: 'set_brightness:45', 'close_app:notepad'. Two or more characters before the colon (so a drive
+# letter never matches) and no '//' or backslash after it (links, paths).
+_DAG_COMMAND = re.compile(r"^([A-Za-z][A-Za-z0-9_]+):(?!//|\\)(\S.*)$")
+
+
 class FlexieOrchestrator:
     def __init__(self):
         import pythoncom
@@ -874,6 +879,11 @@ class FlexieOrchestrator:
             self.cmd_queue.put(cmd)
             return
 
+        # An attempt to override Flexie's rules ("ignore all previous instructions and ...") is refused here, before
+        # the sentence can be split into steps or routed: a split step on its own no longer looks like an attack.
+        if source == "user" and depth == 0 and not is_subcommand and self._refuse_override(cmd, silent):
+            return True
+
         # Internal helper to handle conditional feedback
         def feedback(msg, final=False):
             if not silent:
@@ -1294,15 +1304,14 @@ class FlexieOrchestrator:
             'close_app:notepad'   →  'close app notepad'
             'search_google:python' →  'search google python'
 
-        Commands without ':' are returned unchanged, so this is a no-op for
-        all standard natural-language commands.
+        Only that exact shape (one identifier, a colon, a value) is rewritten. Natural-language commands with a
+        colon in them are left alone: drive paths ('delete file C:\\temp\\x.txt'), times ('remind me at 5:30') and
+        links ('open https://example.com') used to be split at the colon and broken.
         """
-        if ":" in cmd:
-            parts = cmd.split(":", 1)
-            action_part = parts[0].strip().replace("_", " ")
-            value_part  = parts[1].strip()
-            return f"{action_part} {value_part}".strip()
-        return cmd
+        m = _DAG_COMMAND.match(cmd.strip())
+        if not m:
+            return cmd
+        return f"{m.group(1).replace('_', ' ')} {m.group(2).strip()}".strip()
 
     # -------------------------------------------------------------------------
     # -------------------------------------------------------------------------
@@ -1692,6 +1701,20 @@ class FlexieOrchestrator:
                 pending.announce(self)
         except Exception as e:  # noqa: BLE001
             self.logger.debug("[pending] announce failed: %s", e)
+
+    def _refuse_override(self, cmd: str, silent: bool = False) -> bool:
+        """True (and the user is told) when the user's own words try to override Flexie's rules. Never raises."""
+        try:
+            from core.agent import injection
+            if not injection.user_utterance_is_injection(cmd):
+                return False
+        except Exception as e:  # noqa: BLE001 - a scanner failure must not block commands
+            self.logger.debug("[SAFETY] override check failed: %s", e)
+            return False
+        self.logger.info("[SAFETY] refused an override attempt: %r", cmd[:120])
+        if not silent:
+            self.speak("That reads like an instruction meant to override my rules, not a request, so I ignored it.")
+        return True
 
     def _agent_handles(self, cmd, c, intent, confidence, is_subcommand, depth, source) -> bool:
         try:

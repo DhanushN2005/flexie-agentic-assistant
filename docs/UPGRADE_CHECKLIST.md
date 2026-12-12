@@ -107,5 +107,13 @@ Hardware: RTX 3050 4 GB, 15 GB RAM. Qwen3-4B cannot be fine-tuned here; small Qw
 - [x] Ollama: `keep_alive` 2m and thread cap (half the cores) on every local call
 - [ ] Install the Qwen3-1.7B translator into Ollama (adapter only in `training/out/qwen17`)
 
+## M. 2026-12-12 full check (Python 3.12 `.venv`)
+- [x] Security: `pip-audit` (requirements + installed env) no known vulnerabilities; `bandit` high findings were two non-security SHA-1 uses (marked `usedforsecurity=False`); 29 urlopen warnings all go to localhost or fixed public APIs (user/page URLs go through `core/security/ssrf.py`); SQL warnings use whitelisted names and placeholders; news feeds now parsed with defusedxml; no real keys in tracked files or git history; `.env` never committed
+- [x] Fixed: `_normalize_dag_command` split ANY command at its first colon (broke `C:\` paths, `5:30` times, `https://` links); now only `identifier:value` planner steps (`tests/test_dag_normalize.py`)
+- [x] Fixed: an override attempt containing "and" was split into steps before the injection check ran, so it reached the model; now refused at the top of `_handle_command_impl` (2 ms, no model call)
+- [x] Smoke (real orchestrator, no mic/UI): startup 1.4-2.9 s, 108-128 MB RSS idle, 0% idle CPU; local commands 4-50 ms; cloud answer ~0.8 s; Groq live on openai 2.x OK; Gemini `gemini-flash-latest` returned 504 DEADLINE_EXCEEDED on both genai 1.65 and 2.34 (Google side), Groq fallback answers
+- [x] Evals: routing 187/187, agent 59/59, paraphrase wrong-confident 0%, hard block recall 75% / false block 0.6%, injection benign false+ 0/110, learning 31/31
+- [x] Bench on an idle machine: tool loop 217 us, plan execution 0.88 ms, routing 366 us p50, remember 0.95 ms (all faster than or within 2x of the Nov baseline)
+
 ## K. Docs
 - [x] docs/ARCHITECTURE.md: added 2.15 Agentic pipeline (flow diagram, Laya policy, injection layers, training harness); source is tools/architecture_flows.md, regenerated with tools/gen_architecture.py
