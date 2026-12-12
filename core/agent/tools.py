@@ -91,10 +91,10 @@ def _shorten(text: str, limit: int = MAX_OBSERVATION) -> str:
 # ───────────────────────────── run_command: the bridge to every existing Flexie function ─────────────────────────────
 # Phrases the keyword router is known to handle. The model is shown these so it writes commands Flexie understands.
 CANONICAL_EXAMPLES = (
-    "open chrome", "open notepad", "play despacito on youtube", "search the web for solar panel prices",
-    "set volume to 40", "mute", "set brightness to 60", "take a screenshot", "check my mail",
-    "summarize my latest mail", "what's the weather", "set a reminder to call mom at 5 pm", "what time is it",
-    "build a todo web app", "lock the screen",
+    "open chrome", "close chrome", "play despacito on youtube", "search the web for solar panel prices",
+    "volume up", "set volume to 40", "mute", "increase brightness", "take a screenshot", "check my mail",
+    "read my latest email", "summarize my latest mail", "weather tomorrow", "set a reminder to call mom at 5 pm",
+    "take a note buy milk", "delete the file report.txt", "system status", "build a todo web app", "lock the screen",
 )
 _FAIL_STATUSES = {"blocked", "failed"}
 
