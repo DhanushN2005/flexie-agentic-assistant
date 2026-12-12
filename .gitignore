@@ -149,3 +149,7 @@ training/out/
 training/data_private/
 .tmp_audit/
 workspace/.flexie_turns.jsonl
+
+# coverage data
+.coverage
+.coverage.*

@@ -118,3 +118,16 @@ def test_controller_honours_the_force_flag():
     src = open("core/controller.py", encoding="utf-8").read()
     assert "_force_confirm_next" in src and "needs_level or forced" in src
     del ctl
+
+
+def test_aliases_and_internal_intents_name_real_capabilities():
+    from core import feature_registry
+    from core.agent import catalogue
+    feature_registry.load_all()
+    known = {c.intent for c in catalogue._all_caps()}
+    assert set(catalogue.ALIASES) <= known and set(catalogue.ALIASES.values()) <= known
+    assert catalogue.INTERNAL <= known
+    assert not set(catalogue.ALIASES) & catalogue.INTERNAL
+    untested = [c.intent for c in catalogue._all_caps()
+                if not c.example and c.intent not in catalogue.ALIASES and c.intent not in catalogue.INTERNAL]
+    assert untested == [], f"give these an example phrase: {untested}"

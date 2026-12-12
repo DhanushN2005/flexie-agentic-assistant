@@ -662,6 +662,14 @@ NL_OVERRIDES.insert(0, (r"^\s*(?:what(?:'s|\s+is)\s+|calculate\s+|compute\s+)?(?
 # Audit: "create a happy birthday message for mom" is writing text, not building a project
 NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+|can\s+you\s+)?(?:create|write|make|draft|compose)\s+(?:me\s+)?(?:a|an|some)\s+(?:\w+\s+){0,3}"
                         r"(?:message|wish(?:es)?|poem|caption|greeting|card\s+text|toast|speech|status|bio)\b", "conversational", 0.9))
+# Analysing what is ON the clipboard (clipboard) vs the clipboard history (clipboard_mgr): the generic "clipboard" rule
+# took both, so "analyze my clipboard" never reached the analysis (found by evals/feature_matrix.py).
+NL_OVERRIDES.insert(0, (r"\b(?:analy[sz]e|summari[sz]e|explain|translate)\s+(?:my\s+|the\s+|this\s+)?clipboard\b|"
+                        r"\b(?:analy[sz]e|summari[sz]e|explain)\s+what'?s\s+(?:in|on)\s+my\s+clipboard\b",
+                        "clipboard", 0.96))
+# "explain this folder" / "what is this directory": the folder explainer, not a web search for the words.
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:explain|describe|summari[sz]e|what(?:'s|\s+is)(?:\s+in)?)\s+"
+                        r"(?:this|the\s+current|my\s+current)\s+(?:folder|directory)\b", "dev_explain", 0.96))
 _NL_COMPILED =[(re.compile(p, re.IGNORECASE), i, c) for p, i, c in NL_OVERRIDES]
 _TYPO_KEYS = list(TYPO_MAP.keys())
 _TYPO_MAXLEN = max(map(len, _TYPO_KEYS))

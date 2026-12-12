@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import threading
 import time
 from collections import Counter
@@ -220,8 +221,43 @@ class MemoryManager:
         self.logger = logging.getLogger("Flexie.MemoryManager")
         self._lock = threading.RLock()
         self._entries: dict[str, MemoryEntry] = {}
-        self._ensure_db()
-        self._load()
+        try:
+            self._ensure_db()
+            self._load()
+        except sqlite3.DatabaseError as e:
+            # A damaged file ("file is not a database") used to stop Flexie from starting. Keep it for recovery under
+            # another name, start an empty store, and say so in the log.
+            moved = self._quarantine_db(e)
+            self._entries = {}
+            self._ensure_db()
+            self._load()
+            self.logger.error("[MEMORY] The memory database was damaged (%s). It was moved to %s and a new, empty "
+                              "one was started.", e, moved)
+
+    def _quarantine_db(self, err) -> str:
+        """Rename a damaged database file (and its -wal/-shm) out of the way. Returns the new name."""
+        try:
+            cached = getattr(self, "_db_cache", None)
+            if cached:
+                cached[1].close()
+        except Exception:  # noqa: BLE001
+            pass
+        self._db_cache = None
+        try:
+            from utils.sqlite_util import close_path
+            close_path(self.DB_PATH)                       # Windows cannot rename a file a connection holds open
+        except Exception:  # noqa: BLE001
+            pass
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = f"{self.DB_PATH}.damaged-{stamp}"
+        for suffix in ("", "-wal", "-shm"):
+            src = self.DB_PATH + suffix
+            if os.path.exists(src):
+                try:
+                    os.replace(src, target + suffix)
+                except OSError as e:
+                    self.logger.warning("[MEMORY] Could not move %s aside: %s", src, e)
+        return target
 
     # ------------------------------------------------------------------ DB --
     def _vec_db_path(self) -> str:

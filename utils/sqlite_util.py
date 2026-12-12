@@ -269,6 +269,18 @@ def fast_connect(path: str, timeout: float = 10.0) -> _Proxy:  # noqa: ARG001  (
     return _Proxy(shared)
 
 
+def close_path(path: str) -> None:
+    """Close the shared connection to one database file (it reopens on the next use). Lets a caller move or
+    replace that file, which Windows refuses while a connection holds it open."""
+    with _registry_lock:
+        shared = _registry.get(os.path.abspath(path))
+    if shared is not None:
+        try:
+            shared.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def close_all() -> None:
     """Checkpoint and close every shared connection.
 

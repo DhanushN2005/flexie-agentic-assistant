@@ -31,7 +31,7 @@ class VisionEngine:
             pytesseract.pytesseract.tesseract_cmd = Config.TESSERACT_PATH
         try:
             pytesseract.get_tesseract_version()
-        except Exception as _e:
+        except (Exception, SystemExit) as _e:  # pytesseract raises SystemExit on an unreadable version string
             logging.debug("Tesseract check failed: %s: %s", type(_e).__name__, _e)
             print(f"[Vision Warning]: Tesseract-OCR not found at {Config.TESSERACT_PATH}. OCR features will be disabled.")
 
@@ -103,7 +103,7 @@ class VisionEngine:
             self._ensure_ocr()
             text = pytesseract.image_to_string(Image.open(path)).strip()
             return text if text else "I scanned the screen but couldn't detect any readable text."
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # SystemExit from pytesseract must not end the action worker
             logging.debug("[engines/vision.py:94] Swallowed exception: %s: %s", type(e).__name__, e)
             return f"I ran into an issue while analyzing the screen: {str(e)}"
 
@@ -166,6 +166,6 @@ class VisionEngine:
         try:
             self._ensure_ocr()
             return " ".join(pytesseract.image_to_string(Image.open(path)).split())
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # SystemExit from pytesseract must not end the action worker
             logging.debug("OCR unavailable: %s: %s", type(e).__name__, e)
             return ""

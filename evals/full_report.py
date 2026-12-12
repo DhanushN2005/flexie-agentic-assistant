@@ -1,16 +1,23 @@
-"""Full Flexie report: every check in one run, written as Markdown, HTML and JSON.
+"""Full Flexie report: health, every module, every feature, quality, security, speed and stress in one run.
 
-  python -m evals.full_report                 # health, lint, all evals, latency, security, local smoke (~3-5 min)
-  python -m evals.full_report --tests         # + the whole pytest suite (adds ~10-20 min)
-  python -m evals.full_report --live          # + smoke cases that call a cloud model (uses your API keys)
-  python -m evals.full_report --quick         # shorter latency benchmark
+  python -m evals.full_report                      # --level quick (default, ~3-5 min)
+  python -m evals.full_report --level standard     # + all tests with coverage, latency benchmark, stress (~15-25 min)
+  python -m evals.full_report --level stress       # + long soak and 10,000-fact memory scale (~30-40 min)
+  python -m evals.full_report --live               # any level: + features and smoke cases that need the internet / AI
   python -m evals.full_report --skip security,bench
 
-Writes evals/results/report-<timestamp>.md / .html / .json and prints a summary table. Exit code 1 when a gate fails.
+Levels
+  quick     health check, lint, module import sweep, feature matrix (offline sandbox), routing / paraphrase / agent /
+            hard / injection / learning evals, security, live smoke test (local commands)
+  standard  quick + the whole pytest suite with per-module coverage, the latency benchmark, stress (standard)
+  stress    standard, with the stress test at its long setting
 
-Gates are the pass/fail rules each eval already enforces (its own exit code). "Goals" are the targets from
-docs/UPGRADE_CHECKLIST.md that Flexie does not meet yet: they are reported, never failed on, so the report shows the
-distance to them honestly instead of hiding it.
+Writes evals/results/report-<timestamp>.md / .html / .json and prints a summary. Exit code 1 when a gate fails.
+Gates are the pass/fail rules each check enforces. "Goals" are targets from docs/UPGRADE_CHECKLIST.md Flexie does
+not meet yet: shown with the current number, never failed on. "What to add next" is built from the findings.
+
+Feature, module and stress checks run in a throwaway sandbox copy (evals/sandbox.py): actions are recorded, never
+executed, and nothing touches your files, memories, apps or accounts.
 """
 from __future__ import annotations
 
@@ -22,6 +29,7 @@ import os
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -107,8 +115,13 @@ def step_lint() -> dict:
     return {"name": "Lint (ruff)", "status": "pass" if r["code"] == 0 else "fail", "metrics": {"errors": int(n or 0)}, **r}
 
 
-def step_tests() -> dict:
-    r = run([PY, "-m", "pytest", "tests", "-p", "no:cacheprovider", "-o", "addopts=", "-q", "-rfE"], 3600)
+def step_tests(coverage: bool = False) -> dict:
+    cov_file = RESULTS / f"coverage-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    args = [PY, "-m", "pytest", "tests", "-p", "no:cacheprovider", "-o", "addopts=", "-q", "-rfE"]
+    if coverage and has_module("pytest_cov"):
+        args += ["--cov=core", "--cov=engines", "--cov=interface", "--cov=utils", "--cov-report=",
+                 f"--cov-report=json:{cov_file}"]
+    r = run(args, 5400)
     last = [ln for ln in r["output"].splitlines() if re.search(r"\d+ (passed|failed)", ln)]
     line = last[-1] if last else ""
     get = lambda w: int(m.group(1)) if (m := re.search(rf"(\d+) {w}", line)) else 0  # noqa: E731
@@ -116,7 +129,12 @@ def step_tests() -> dict:
     failures = [ln for ln in r["output"].splitlines() if ln.startswith(("FAILED", "ERROR"))]
     r["output"] = "\n".join(failures[:50] + [line])
     status = "pass" if r["code"] == 0 and metrics["passed"] else "fail"
-    return {"name": "Unit tests (pytest)", "status": status, "metrics": metrics, **r}
+    out = {"name": "Unit tests (pytest)" + (" + coverage" if coverage else ""), "status": status, "metrics": metrics, **r}
+    if coverage and cov_file.exists():
+        from evals.module_health import coverage_summary
+        out["coverage"] = coverage_summary(cov_file)
+        metrics["coverage_percent"] = out["coverage"]["total_percent"]
+    return out
 
 
 def step_routing() -> dict:
@@ -252,6 +270,55 @@ def step_smoke(live: bool) -> dict:
             "status": "pass" if r["code"] == 0 and data else "fail", "metrics": metrics, "cases": data.get("cases", []), **r}
 
 
+def step_modules() -> dict:
+    from evals import module_health
+    t = time.perf_counter()
+    r = module_health.run()
+    if not r["complete"]:
+        return {"name": "Module health (imports)", "status": "fail", "metrics": {}, "output": r.get("tail", ""),
+                "seconds": round(time.perf_counter() - t, 1)}
+    lines = [f"FAIL {f['module']}: {f.get('error')}" for f in r["failed"]] + \
+            [f"slow {x['ms']:.0f} ms  {x['module']}" for x in r["slow"]]
+    return {"name": "Module health (imports)", "status": "fail" if r["failed"] else "pass",
+            "metrics": {"modules": r["modules"], "import_ok": r["imported"], "failed": len(r["failed"]),
+                        "slow_imports": len(r["slow"])},
+            "modules": r, "output": "\n".join(lines), "seconds": round(time.perf_counter() - t, 1)}
+
+
+def step_matrix(live: bool) -> dict:
+    from evals import feature_matrix
+    t = time.perf_counter()
+    r = feature_matrix.run(live=live)
+    tested = r["pass"] + r["warn"] + r["fail"]
+    metrics = {"capabilities": r["capabilities"], "pass": r["pass"], "warn": r["warn"], "fail": r["fail"],
+               "skip": r["skip"], "working_percent": round(100 * r["pass"] / tested, 1) if tested else None,
+               "phrases_understood": r["reachable"], "asked_first": f"{r['gated_ok']}/{r['needs_confirmation']}"}
+    status = "fail" if r["fail"] or not r["complete"] else "pass"
+    return {"name": "Feature matrix" + (" (live)" if live else " (offline sandbox)"), "status": status,
+            "metrics": metrics, "matrix": r, "output": r.get("tail", ""), "seconds": round(time.perf_counter() - t, 1)}
+
+
+def step_stress(level: str) -> dict:
+    from evals import stress_run
+    t = time.perf_counter()
+    r = stress_run.run(level)
+    if not r.get("complete"):
+        return {"name": f"Stress and resilience ({level})", "status": "fail", "metrics": {}, "output": r.get("tail", ""),
+                "seconds": round(time.perf_counter() - t, 1)}
+    ph = {p["name"]: p for p in r["phases"]}
+    soak, burst, mem, res = ph.get("soak", {}), ph.get("burst", {}), ph.get("memory", {}), ph.get("resilience", {})
+    metrics = {"soak_cmds": soak.get("commands"), "soak_p50_ms": soak.get("p50_ms"),
+               "leak_mb_per_100": soak.get("rss_growth_mb_per_100"), "stop_ms": round((burst.get("stop_seconds") or 0) * 1000),
+               "memory_facts": mem.get("facts"), "search_p50_ms": mem.get("search_p50_ms"),
+               "resilience": f"{res.get('passed')}/{res.get('total')}", "peak_rss_mb": r.get("peak_rss_mb")}
+    status = "fail" if any(p["status"] == "fail" for p in r["phases"]) else "pass"
+    lines = [f"{p['status'].upper():4} {p['name']}" for p in r["phases"]]
+    lines += [f"     {'ok ' if c['ok'] else 'BAD'} {c['case']}: {c['ms']} ms {c['error'] or c['reply'][:90]}"
+              for c in res.get("cases", [])]
+    return {"name": f"Stress and resilience ({level})", "status": status, "metrics": metrics, "stress": r,
+            "output": "\n".join(lines), "seconds": round(time.perf_counter() - t, 1)}
+
+
 # ------------------------------------------------------------------------------------------------ goals
 def goals(steps: list[dict]) -> list[dict]:
     by = {"hard": next((s for s in steps if s["name"].startswith("Hard eval")), None),
@@ -267,8 +334,182 @@ def goals(steps: list[dict]) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------------------------------------ findings -> advice
+def _step(rep: dict, prefix: str):
+    return next((s for s in rep["steps"] if s["name"].startswith(prefix)), None)
+
+
+def recommendations(rep: dict) -> list[str]:
+    """Concrete next steps built from this run's findings (most useful first)."""
+    out = []
+    m = _step(rep, "Feature matrix")
+    if m:
+        rows = m["matrix"]["rows"]
+        fails = [r for r in rows if r["status"] == "fail"]
+        for r in fails[:8]:
+            out.append(f"Fix feature `{r['intent']}` (\"{r.get('example', '')}\"): {r['reason']}.")
+        wrong_route = [r for r in rows if r["status"] == "warn" and "routed to" in r.get("reason", "")]
+        for r in wrong_route[:8]:
+            out.append(f"Routing: \"{r['example']}\" should reach `{r['intent']}` but {r['reason'].replace('its example phrase ', '')}.")
+        net = [r["intent"] for r in rows if r["status"] == "warn" and "catalogue marks it as offline" in r.get("reason", "")]
+        if net:
+            out.append("Catalogue: mark as needing the internet (online=True): " + ", ".join(f"`{x}`" for x in net) + ".")
+        noex = [r["intent"] for r in rows if r.get("reason", "").startswith("no example phrase")]
+        if noex:
+            out.append(f"Add an example phrase to {len(noex)} capabilities so they can be tested (core/agent/catalogue.py "
+                       "_TABLE, or example= in the feature's register(...)): " + ", ".join(f"`{x}`" for x in noex) + ".")
+        offline = [r["intent"] for r in rows if "offline run" in r.get("reason", "")]
+        if offline and not m["matrix"].get("live"):
+            out.append(f"{len(offline)} features need the internet or an AI model and were not run: "
+                       "run the report with --live to test them.")
+    mh = _step(rep, "Module health")
+    if mh:
+        for f in mh.get("modules", {}).get("failed", [])[:6]:
+            out.append(f"Module `{f['module']}` does not import: {f.get('error')}.")
+        slow = mh.get("modules", {}).get("slow", [])[:3]
+        if slow:
+            out.append("Slowest imports (start-up time): " + ", ".join(f"`{x['module']}` {x['ms']:.0f} ms" for x in slow) + ".")
+    t = _step(rep, "Unit tests")
+    if t and t.get("coverage"):
+        weak = t["coverage"]["least_covered"][:6]
+        out.append("Least-tested large modules: " + ", ".join(f"`{w['file']}` {w['percent']}%" for w in weak) + ".")
+    st = _step(rep, "Stress")
+    if st and st.get("stress"):
+        for ph in st["stress"]["phases"]:
+            if ph["status"] != "pass":
+                out.append(f"Stress phase `{ph['name']}` is {ph['status']}: see its numbers in the stress section.")
+    for g in rep.get("goals", []):
+        if g["met"] is False:
+            out.append(f"Goal {g['goal']}: {g['value']} now, target {g['target']} (the trained translator model "
+                       "is the planned way to close the understanding gaps).")
+    if not _step(rep, "Unit tests"):
+        out.append("This run skipped the unit tests: use --level standard for tests with per-module coverage.")
+    return out
+
+
+def _svg_line(points: list[tuple[float, float]], title: str, unit: str, color: str = "#0969da") -> str:
+    """A small dependency-free line chart."""
+    if len(points) < 2:
+        return ""
+    w, h, pad = 640, 160, 34
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    if y1 == y0:
+        y1 = y0 + 1
+    if x1 == x0:
+        x1 = x0 + 1
+    sx = lambda x: pad + (x - x0) / (x1 - x0) * (w - 2 * pad)  # noqa: E731
+    sy = lambda y: h - pad + 6 - (y - y0) / (y1 - y0) * (h - 2 * pad)  # noqa: E731
+    path = " ".join(f"{'M' if i == 0 else 'L'}{sx(x):.1f},{sy(y):.1f}" for i, (x, y) in enumerate(points))
+    return (f"<figure><figcaption><b>{html.escape(title)}</b> <span class='muted'>min {y0:g} {unit}, max {max(ys):g} "
+            f"{unit}</span></figcaption><svg viewBox='0 0 {w} {h}' width='100%' role='img' aria-label='{html.escape(title)}'>"
+            f"<line x1='{pad}' y1='{h - pad + 6}' x2='{w - pad}' y2='{h - pad + 6}' stroke='#d0d7de'/>"
+            f"<path d='{path}' fill='none' stroke='{color}' stroke-width='2'/>"
+            f"<text x='{pad}' y='14' font-size='11' fill='#57606a'>{max(ys):g} {unit}</text>"
+            f"<text x='{pad}' y='{h - 4}' font-size='11' fill='#57606a'>{y0:g} {unit}</text></svg></figure>")
+
+
+def _rows_table_md(rows: list[dict]) -> list[str]:
+    L = ["| Capability | Effect | Result | Example | Reason | ms |", "|---|---|---|---|---|---:|"]
+    for r in rows:
+        L.append(f"| {r['intent']} | {r['effect']} | {r['status'].upper()} | {r.get('example', '')[:50]} | "
+                 f"{r.get('reason', '').replace('|', '/')[:90]} | {r.get('ms', '')} |")
+    return L
+
+
+def extra_markdown(rep: dict) -> list[str]:
+    L = ["", "## What to add next", ""] + [f"{i}. {x}" for i, x in enumerate(rep["advice"], 1)]
+    m = _step(rep, "Feature matrix")
+    if m:
+        r = m["matrix"]
+        L += ["", "## Every feature", "", f"{r['capabilities']} capabilities: {r['pass']} pass, {r['warn']} warn, "
+              f"{r['fail']} fail, {r['skip']} skip; example phrases understood {r['reachable']}; dangerous phrases that "
+              f"asked first {r['gated_ok']}/{r['needs_confirmation']}.", ""]
+        order = {"fail": 0, "warn": 1, "pass": 2, "skip": 3}
+        L += _rows_table_md(sorted(r["rows"], key=lambda x: (order[x["status"]], x["intent"])))
+    t = _step(rep, "Unit tests")
+    if t and t.get("coverage"):
+        c = t["coverage"]
+        L += ["", "## Test coverage by module", "", f"Total {c['total_percent']}% of lines.", "",
+              "| Package | Coverage |", "|---|---:|"] + [f"| {k} | {v}% |" for k, v in c["packages"].items()]
+        L += ["", "| Least-tested large file | Lines | Coverage |", "|---|---:|---:|"]
+        L += [f"| {f['file']} | {f['statements']} | {f['percent']}% |" for f in c["least_covered"]]
+    st = _step(rep, "Stress")
+    if st and st.get("stress"):
+        L += ["", "## Stress and resilience", "", "| Phase | Result | Numbers |", "|---|---|---|"]
+        for ph in st["stress"]["phases"]:
+            nums = {k: v for k, v in ph.items() if not isinstance(v, (list, dict)) and k not in ("name", "status")}
+            L.append(f"| {ph['name']} | {ph['status'].upper()} | {fmt_metrics(nums)} |")
+    return L
+
+
+def extra_html(rep: dict) -> str:
+    color = {"pass": "#1a7f37", "warn": "#9a6700", "fail": "#cf222e", "skip": "#57606a"}
+    parts = ["<h2>What to add next</h2><ol>" + "".join(f"<li>{html.escape(x)}</li>" for x in rep["advice"]) + "</ol>"]
+    m = _step(rep, "Feature matrix")
+    if m:
+        r = m["matrix"]
+        order = {"fail": 0, "warn": 1, "pass": 2, "skip": 3}
+        rows = "".join(
+            f"<tr><td>{html.escape(x['intent'])}</td><td>{html.escape(x['effect'])}</td>"
+            f"<td><b style='color:{color[x['status']]}'>{x['status'].upper()}</b></td>"
+            f"<td>{html.escape(x.get('example', ''))}</td><td>{html.escape(x.get('reason', ''))}"
+            + (f"<br><span class='muted'>{html.escape(', '.join(x['actions'][:4]))}</span>" if x.get("actions") else "")
+            + f"</td><td style='text-align:right'>{x.get('ms', '')}</td></tr>"
+            for x in sorted(r["rows"], key=lambda x: (order[x["status"]], x["intent"])))
+        bar = "".join(f"<span style='display:inline-block;height:14px;width:{100 * r[k] / max(1, r['capabilities']):.1f}%;"
+                      f"background:{color[k]}' title='{k} {r[k]}'></span>" for k in ("pass", "warn", "fail", "skip"))
+        parts.append(f"<h2>Every feature</h2><p>{r['capabilities']} capabilities: <b style='color:{color['pass']}'>"
+                     f"{r['pass']} pass</b>, <b style='color:{color['warn']}'>{r['warn']} warn</b>, "
+                     f"<b style='color:{color['fail']}'>{r['fail']} fail</b>, {r['skip']} skip &middot; example phrases "
+                     f"understood {r['reachable']} &middot; dangerous phrases that asked first "
+                     f"{r['gated_ok']}/{r['needs_confirmation']}</p><div style='width:100%;background:#eee'>{bar}</div>"
+                     f"<details><summary>All {len(r['rows'])} rows</summary><table><tr><th>Capability</th><th>Effect</th>"
+                     f"<th>Result</th><th>Example</th><th>Reason / recorded actions</th><th>ms</th></tr>{rows}</table>"
+                     f"</details>")
+    mh = _step(rep, "Module health")
+    if mh and mh.get("modules"):
+        mr = mh["modules"]
+        pk = "".join(f"<tr><td>{html.escape(k)}</td><td>{v['modules']}</td><td>{v['failed']}</td></tr>"
+                     for k, v in mr.get("packages", {}).items())
+        parts.append(f"<h2>Modules</h2><p>{mr['imported']}/{mr['modules']} modules import.</p><table><tr><th>Package</th>"
+                     f"<th>Modules</th><th>Failed</th></tr>{pk}</table>")
+    t = _step(rep, "Unit tests")
+    if t and t.get("coverage"):
+        c = t["coverage"]
+        pk = "".join(f"<tr><td>{html.escape(k)}</td><td>{v}%</td><td><div style='background:#eee;width:200px'>"
+                     f"<div style='background:#0969da;height:10px;width:{v * 2:.0f}px'></div></div></td></tr>"
+                     for k, v in c["packages"].items())
+        weak = "".join(f"<tr><td>{html.escape(f['file'])}</td><td>{f['statements']}</td><td>{f['percent']}%</td></tr>"
+                       for f in c["least_covered"])
+        parts.append(f"<h2>Test coverage</h2><p>Total {c['total_percent']}% of lines.</p><table><tr><th>Package</th>"
+                     f"<th>Coverage</th><th></th></tr>{pk}</table><table><tr><th>Least-tested large file</th><th>Lines</th>"
+                     f"<th>Coverage</th></tr>{weak}</table>")
+    st = _step(rep, "Stress")
+    if st and st.get("stress"):
+        sr = st["stress"]
+        series = sr.get("series", [])
+        charts = _svg_line([(p["t"], p["rss_mb"]) for p in series], "Memory (RSS) during the stress run", "MB")
+        charts += _svg_line([(p["t"], p["threads"]) for p in series], "Threads during the stress run", "", "#8250df")
+        soak = next((p for p in sr["phases"] if p["name"] == "soak"), {})
+        lat = soak.get("latencies") or []
+        if lat:
+            k = max(1, len(lat) // 200)
+            charts += _svg_line([(i, statistics.median(lat[i:i + k])) for i in range(0, len(lat), k)],
+                                "Soak: latency per command (median per bucket)", "ms", "#bf3989")
+        rows = "".join(
+            f"<tr><td>{html.escape(ph['name'])}</td><td><b style='color:{color.get(ph['status'], '#57606a')}'>"
+            f"{ph['status'].upper()}</b></td><td>{html.escape(fmt_metrics({k: v for k, v in ph.items() if not isinstance(v, (list, dict)) and k not in ('name', 'status')}))}</td></tr>"
+            for ph in sr["phases"])
+        parts.append(f"<h2>Stress and resilience</h2><p>Peak RSS {sr.get('peak_rss_mb')} MB, peak threads "
+                     f"{sr.get('peak_threads')}, average CPU {sr.get('avg_cpu')}%.</p><table><tr><th>Phase</th><th>Result</th>"
+                     f"<th>Numbers</th></tr>{rows}</table>{charts}")
+    return "".join(parts)
+
+
 # ------------------------------------------------------------------------------------------------ writing
 ICON = {"pass": "PASS", "fail": "FAIL", "skipped": "SKIP", "info": "INFO"}
+LEVELS = ("quick", "standard", "stress")
 
 
 def fmt_metrics(m: dict) -> str:
@@ -288,6 +529,7 @@ def to_markdown(rep: dict) -> str:
     L += ["", "## Goals not yet gating (from docs/UPGRADE_CHECKLIST.md)", "", "| Goal | Target | Now | Met |", "|---|---|---|---|"]
     for g in rep["goals"]:
         L.append(f"| {g['goal']} | {g['target']} | {g['value'] or 'n/a'} | {'yes' if g['met'] else 'no' if g['met'] is False else 'n/a'} |")
+    L += extra_markdown(rep)
     L += ["", "## Packages", "", "| Package | Version |", "|---|---|"]
     L += [f"| {k} | {v} |" for k, v in rep["steps"][0]["packages"].items()]
     for s in rep["steps"][1:]:
@@ -343,6 +585,7 @@ branch <code>{html.escape(env['branch'])}</code> &middot; {html.escape(env['comm
 <h2>Summary</h2><table><tr><th>Check</th><th>Result</th><th>Key numbers</th><th>Time</th></tr>{rows}</table>
 <h2>Goals not yet gating</h2><p class="muted">Targets from docs/UPGRADE_CHECKLIST.md. Reported, never failed on.</p>
 <table><tr><th>Goal</th><th>Target</th><th>Now</th><th>Met</th></tr>{goal_rows}</table>
+{extra_html(rep)}
 <h2>Details</h2>{details}
 <p class="muted">Not measured here: real voice latency, desktop automation, the browser extension, real-model task success
 on open-ended requests, the fine-tuned translator and Laya models.</p></body></html>"""
@@ -351,11 +594,12 @@ on open-ended requests, the fine-tuned translator and Laya models.</p></body></h
 # ------------------------------------------------------------------------------------------------ main
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Run every Flexie check and write one report.")
-    ap.add_argument("--tests", action="store_true", help="also run the whole pytest suite (slow)")
-    ap.add_argument("--live", action="store_true", help="smoke cases that call a cloud model (uses API keys)")
+    ap.add_argument("--level", choices=LEVELS, default="quick", help="quick (default), standard or stress")
+    ap.add_argument("--tests", action="store_true", help="add the pytest suite to the quick level")
+    ap.add_argument("--live", action="store_true", help="features and smoke cases that need the internet / AI (uses keys)")
     ap.add_argument("--quick", action="store_true", help="shorter latency benchmark")
-    ap.add_argument("--skip", default="", help="comma list: doctor,lint,routing,paraphrase,agent,hard,injection,"
-                                               "learning,bench,security,smoke")
+    ap.add_argument("--skip", default="", help="comma list: doctor,lint,modules,matrix,tests,routing,paraphrase,agent,"
+                                               "hard,injection,learning,security,smoke,bench,stress")
     ap.add_argument("--output-dir", type=Path, default=RESULTS)
     a = ap.parse_args(argv)
     try:
@@ -363,12 +607,18 @@ def main(argv=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     skip = {s.strip() for s in a.skip.split(",") if s.strip()}
-    plan = [("doctor", step_doctor), ("lint", step_lint), ("tests", step_tests), ("routing", step_routing),
+    deep = a.level in ("standard", "stress")
+    plan = [("doctor", step_doctor), ("lint", step_lint), ("modules", step_modules),
+            ("matrix", lambda: step_matrix(a.live)),
+            ("tests", lambda: step_tests(coverage=deep)), ("routing", step_routing),
             ("paraphrase", step_paraphrase), ("agent", step_agent), ("hard", step_hard), ("injection", step_injection),
             ("learning", step_learning), ("security", step_security), ("smoke", lambda: step_smoke(a.live)),
-            ("bench", lambda: step_bench(a.quick))]
-    if not a.tests:
+            ("bench", lambda: step_bench(a.quick)),
+            ("stress", lambda: step_stress("stress" if a.level == "stress" else "standard"))]
+    if not deep and not a.tests:
         skip.add("tests")
+    if not deep:
+        skip.update({"bench", "stress"})
     started = dt.datetime.now()
     t0 = time.perf_counter()
     steps = [step_environment()]
@@ -386,6 +636,8 @@ def main(argv=None) -> int:
     rep["skipped"] = sum(s["status"] == "skipped" for s in counted)
     rep["overall"] = "fail" if rep["failed"] else "pass"
     rep["goals"] = goals(steps)
+    rep["level"], rep["live"] = a.level, a.live
+    rep["advice"] = recommendations(rep)
 
     a.output_dir.mkdir(parents=True, exist_ok=True)
     stamp = started.strftime("%Y%m%d-%H%M%S")
@@ -398,6 +650,9 @@ def main(argv=None) -> int:
           f"in {rep['seconds']:.0f} s")
     for g in rep["goals"]:
         print(f"  goal {g['goal']:22} {g['target']:>8}  now {g['value'] or 'n/a'}")
+    print("\nWhat to add next:")
+    for i, x in enumerate(rep["advice"][:12], 1):
+        print(f"  {i}. {x[:220]}")
     print("Report:", *(str(p) for p in paths.values()), sep="\n  ")
     return 1 if rep["failed"] else 0
 

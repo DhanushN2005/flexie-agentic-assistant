@@ -88,6 +88,13 @@ _BOOT_TIME = time.time()          # Flexie start, for the dashboard's uptime
 _DAG_COMMAND = re.compile(r"^([A-Za-z][A-Za-z0-9_]+):(?!//|\\)(\S.*)$")
 
 
+def _warm_agent_schemas() -> None:
+    try:
+        import core.agent.schemas  # noqa: F401
+    except Exception:  # noqa: BLE001 - warming is an optimisation only
+        pass
+
+
 class FlexieOrchestrator:
     def __init__(self):
         import pythoncom
@@ -153,6 +160,9 @@ class FlexieOrchestrator:
                 self.semantic_router.start_async()
         except Exception:  # noqa: BLE001
             self.semantic_router = None
+        # The agent validates each model reply with pydantic (core/agent/schemas.py, ~0.8 s to import). Import it in the
+        # background now, so the first agent command of a session does not wait for it.
+        threading.Thread(target=_warm_agent_schemas, daemon=True, name="warm-agent-schemas").start()
         self.trace_collector = TraceCollector()
         self.workflow = WorkflowExecutor(self)
         # LRU route cache: skips regex+LLM routing for recently-seen commands.
@@ -828,6 +838,16 @@ class FlexieOrchestrator:
         ``authoritative`` tells callers not to second-guess the result with the planner.
         """
         from core.router import NL_OVERRIDES as _NL_OVERRIDES
+        # Add-on features first, exactly as IntentRouter._route orders them: otherwise a generic override such as the
+        # "mute" volume rule took "add mute notifications to routine work mode" and muted the PC.
+        try:
+            from core import feature_registry
+            hit = feature_registry.match(c)
+            if hit and hit[1] >= 0.95:
+                self._route_cache[c] = (hit[0], hit[1])
+                return hit[0], hit[1], True
+        except Exception as _e:  # noqa: BLE001 - a broken add-on must never block routing
+            self.logger.debug("[ROUTE] feature match failed: %s", _e)
         for pat, nl_intent, nl_conf in _NL_OVERRIDES:
             if re.search(pat, c, re.IGNORECASE):
                 if nl_conf >= 0.95:

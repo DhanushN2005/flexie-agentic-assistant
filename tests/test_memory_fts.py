@@ -52,3 +52,14 @@ def test_direct_sql_delete_also_clears_the_index(mm):
     with sqlite3.connect(MemoryManager.DB_PATH) as c:    # the expiry path deletes with plain SQL
         c.execute("DELETE FROM memories WHERE key = 'old_note'")
     assert "old_note" not in _fts_keys(MemoryManager.DB_PATH)
+
+
+def test_a_damaged_database_file_is_moved_aside_and_a_new_one_started(tmp_path, monkeypatch):
+    bad = tmp_path / "mem.db"
+    bad.write_bytes(b"this is not a sqlite database" * 200)
+    monkeypatch.setattr(MemoryManager, "DB_PATH", str(bad))
+    m = MemoryManager()                                   # used to raise DatabaseError: file is not a database
+    assert m.remember("after_damage", "still works")
+    assert m.recall("after_damage").value == "still works"
+    kept = list(tmp_path.glob("mem.db.damaged-*"))
+    assert kept and kept[0].read_bytes().startswith(b"this is not a sqlite database")   # nothing thrown away

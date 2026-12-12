@@ -85,7 +85,7 @@ def ocr_image(path: str) -> str:
             pytesseract.pytesseract.tesseract_cmd = cmd
         with Image.open(path) as im:
             return pytesseract.image_to_string(im).strip()
-    except Exception as e:  # noqa: BLE001
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - pytesseract raises SystemExit on a broken Tesseract
         logger.info("OCR failed: %s", e)
         return ""
 

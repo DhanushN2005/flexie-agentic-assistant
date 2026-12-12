@@ -3,19 +3,44 @@
 ## One command for everything
 
 ```bash
-python -m evals.full_report             # health, lint, every eval below, security, local smoke test, latency (~3-5 min)
-python -m evals.full_report --tests     # + the whole pytest suite (~10-20 min more)
-python -m evals.full_report --live      # + smoke cases that ask a cloud model (uses your API keys, a few tokens)
-python -m evals.full_report --quick     # shorter latency benchmark
+python -m evals.full_report                     # --level quick (default): ~3-5 min
+python -m evals.full_report --level standard    # + all tests with per-module coverage, latency, stress: ~15-25 min
+python -m evals.full_report --level stress      # + long soak (1,000 commands) and 10,000-fact memory: ~30-40 min
+python -m evals.full_report --live              # any level: + features / smoke cases that need the internet or AI
 python -m evals.full_report --skip security,bench
 ```
 
-It writes `evals/results/report-<timestamp>.md`, `.html` (open it in a browser) and `.json`, prints a summary, and
-exits 1 when a gate fails. A **gate** is the pass/fail rule each eval already enforces; a **goal** is a target from
-`docs/UPGRADE_CHECKLIST.md` Flexie does not meet yet (hard-set accuracy, block recall...). Goals are shown with the
-current number so the gap stays visible, but they never fail the report.
+| Level | What it checks |
+|---|---|
+| quick | health check, lint, **module import sweep**, **feature matrix** (every capability, offline sandbox), routing, paraphrase, agent, hard-set, injection and learning evals, security, live smoke test |
+| standard | quick + the whole pytest suite **with coverage per module**, latency benchmark, **stress and resilience** |
+| stress | standard, with the stress test at its long setting |
 
-Run it with the project environment: `.venv\Scripts\python -m evals.full_report`.
+It writes `evals/results/report-<timestamp>.md`, `.html` (open it in a browser: feature table, coverage bars,
+RAM / thread / latency charts) and `.json`, prints a summary and a numbered **"What to add next"** list built from
+the findings, and exits 1 when a gate fails. A **gate** is a pass/fail rule a check enforces; a **goal** is a target
+from `docs/UPGRADE_CHECKLIST.md` Flexie does not meet yet. Goals are shown with the current number, never failed on.
+
+Run it with the project environment: `.venv\Scripts\python -m evals.full_report`. Close other heavy programs for
+the stress level; it stops a phase early (and says so) when less than 700 MB of RAM is free.
+
+### The sandbox: how features are tested without touching your PC
+
+The feature matrix, module sweep and stress test run in a throwaway copy of Flexie (`evals/sandbox.py`): its own
+home, Documents, AppData and data folder; no databases, memories, logs or keys are copied (keys only with `--live`).
+Inside it every way Flexie acts on the machine is replaced by a recorder: starting programs, opening files and web
+pages, Playwright, killing processes, Windows lock / shutdown / sleep / keyboard / mouse / window calls, keyboard and
+mouse libraries, the clipboard, volume / brightness / power helpers, sending mail, and (offline) the network. A
+result such as "ran; would set volume to 40" means Flexie *decided* to do it; nothing happened. Irreversible and
+sending features must ask first: the test answers "no" and checks that nothing ran. The guards have their own tests
+(`tests/test_eval_sandbox.py`); a new kind of side effect in Flexie needs a guard there.
+
+| Check | Command | What a result means |
+|---|---|---|
+| Feature matrix | `python -m evals.feature_matrix [--live] [--only a,b]` | pass: worked (or asked first when it must) / warn: its example phrase went elsewhere, or a catalogue label is wrong / fail: crashed, hung, no answer, or acted without asking / skip: no example phrase, needs internet (offline run), or not safe to run |
+| Module health | `python -m evals.module_health` | every module imports; slow imports listed |
+| Coverage | `python -m evals.module_health --coverage results/coverage-*.json` | lines covered by tests, per package and the least-tested large files |
+| Stress | `python -m evals.stress_run [--level quick/standard/stress]` | soak (latency over time, RAM growth after warm-up), burst on the real worker + "stop", memory store scale, resilience (AI crash, all providers down, internet down, damaged database, huge input) |
 
 ## The individual checks
 
