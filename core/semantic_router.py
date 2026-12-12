@@ -21,7 +21,7 @@ import numpy as np
 logger = logging.getLogger("Flexie.SemanticRouter")
 
 _DEFAULT_MODEL = os.getenv("FLEXIE_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
-_DEFAULT_THRESHOLD = float(os.getenv("FLEXIE_SEMANTIC_THRESHOLD", "0.78"))
+_DEFAULT_THRESHOLD = float(os.getenv("FLEXIE_SEMANTIC_THRESHOLD", "0.72"))
 
 # Curated seed paraphrases per intent (supplemented automatically from core/agent/catalogue.py)
 _SEED_UTTERANCES: dict[str, list[str]] = {
@@ -31,11 +31,36 @@ _SEED_UTTERANCES: dict[str, list[str]] = {
         "lower audio level",
         "mute the speakers",
         "dim the display",
+        "it's too bright in here",
+    ],
+    "power": [
+        "i'm stepping away, secure my computer",
+        "put the pc to sleep please",
+        "lock my computer",
+    ],
+    "status": [
+        "how is my pc doing",
+        "what's my battery level",
+        "check system health",
+    ],
+    "weather": [
+        "do i need an umbrella",
+        "is it going to rain",
+        "tell me about tomorrow's weather",
+    ],
+    "news": [
+        "what's happening in the world",
+        "any headlines today",
+    ],
+    "pomodoro": [
+        "start the focus timer",
+        "begin a study timer",
     ],
     "mail_check": [
         "did i get any new emails today",
         "what arrived in my inbox",
         "show me unread messages",
+        "anything new in my inbox",
     ],
     "mail_read": [
         "open the latest email",
@@ -45,16 +70,19 @@ _SEED_UTTERANCES: dict[str, list[str]] = {
     "mail_summarize": [
         "give me the gist of that email",
         "summarize what that mail asks me to do",
+        "give me the gist of my latest email",
     ],
     "take_note": [
         "jot this down for later",
         "save this thought in my notes",
         "write down a quick reminder note",
+        "write a note that the meeting moved to friday",
     ],
     "memory_search": [
         "what did i ask you to remember earlier",
         "find the note i saved",
         "what were we discussing yesterday",
+        "what did i tell you about my passport",
     ],
     "daily_briefing": [
         "catch me up on my day",
@@ -70,6 +98,9 @@ _SEED_UTTERANCES: dict[str, list[str]] = {
         "launch my code editor",
         "start the web browser",
         "shut down notepad",
+        "could you pull up notepad for me",
+        "i need a text editor",
+        "get rid of chrome",
     ],
 }
 

@@ -16,6 +16,8 @@ def _isolated_code_output_dir(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(Config, "JOB_BUSY_RETRY_WAIT", 0.0, raising=False)    # no real one-minute waits in tests
     monkeypatch.setenv("FLEXIE_JOB_BROWSER_CHECK", "0")                      # no real browser in build tests
     monkeypatch.setenv("FLEXIE_OLLAMA_AUTOSTART", "0")                       # never start the user's real Ollama
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
 
 
 @pytest.fixture(autouse=True)

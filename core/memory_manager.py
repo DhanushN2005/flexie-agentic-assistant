@@ -214,6 +214,7 @@ class MemoryManager:
     _load_skipped = 0
     _wiki_ok = True
     _wiki_retries = 0
+    _vec_embedder = None
 
     def __init__(self):
         self.logger = logging.getLogger("Flexie.MemoryManager")
@@ -223,6 +224,18 @@ class MemoryManager:
         self._load()
 
     # ------------------------------------------------------------------ DB --
+    def _vec_db_path(self) -> str:
+        base, ext = os.path.splitext(os.path.abspath(self.DB_PATH))
+        return f"{base}_vec{ext or '.db'}"
+
+    def _vec_db(self):
+        """Cached connection proxy for companion vector database (keeps memories.db free of vec0)."""
+        vpath = self._vec_db_path()
+        cached = getattr(self, "_vec_db_cache", None)
+        if cached is None or cached[0] != vpath:
+            cached = self._vec_db_cache = (vpath, fast_connect(vpath))
+        return cached[1]
+
     def _ensure_db(self):
         """Create database tables if they don't exist."""
         os.makedirs(os.path.dirname(os.path.abspath(self.DB_PATH)), exist_ok=True)
@@ -249,7 +262,6 @@ class MemoryManager:
                 )
             """)
             self._fts_enabled = self._ensure_fts(conn)
-            self._vec_enabled = self._ensure_vec(conn)
             cols = {r[1] for r in conn.execute("PRAGMA table_info(memories)").fetchall()}
             if "vfmt" not in cols:
                 # vfmt=1: value column is always JSON-encoded. 0 = legacy (strings were stored raw).
@@ -257,6 +269,11 @@ class MemoryManager:
             conn.commit()
         finally:
             conn.close()
+        vconn = self._vec_db()
+        try:
+            self._vec_enabled = self._ensure_vec(vconn)
+        finally:
+            vconn.close()
 
     @staticmethod
     def _decode_value(raw, vfmt: int):
@@ -381,6 +398,13 @@ class MemoryManager:
         try:
             with self._db() as conn:
                 conn.execute(self._INSERT_SQL, self._row_for(entry))
+            if (
+                getattr(self, "_vec_enabled", False)
+                and getattr(self, "_vec_embedder", None) is not None
+                and not entry.metadata.get("redacted")
+            ):
+                with self._vec_db() as vconn:
+                    self._upsert_vec_conn(vconn, entry)
         except Exception as e:
             self.logger.warning(f"[MEMORY] Failed to save entry {entry.key}: {e}")
 
@@ -394,8 +418,51 @@ class MemoryManager:
         try:
             with self._db() as conn:
                 conn.executemany("DELETE FROM memories WHERE key = ?", [(k,) for k in keys])
+            if getattr(self, "_vec_enabled", False):
+                with self._vec_db() as vconn:
+                    vconn.executemany("DELETE FROM memories_vec WHERE key = ?", [(k,) for k in keys])
         except Exception as e:
             self.logger.warning(f"[MEMORY] Failed to delete {len(keys)} entries: {e}")
+
+    def _upsert_vec_conn(self, conn, entry: "MemoryEntry") -> None:
+        """Embed and upsert a single entry into memories_vec using an open connection."""
+        embedder = getattr(self, "_vec_embedder", None)
+        if embedder is None:
+            return
+        try:
+            import sqlite_vec
+            text = f"{entry.key}: {entry.value}"
+            vec = list(embedder.embed([text]))[0].tolist()
+            conn.execute("DELETE FROM memories_vec WHERE key = ?", (entry.key,))
+            conn.execute(
+                "INSERT INTO memories_vec(key, embedding) VALUES (?, ?)",
+                (entry.key, sqlite_vec.serialize_float32(vec)),
+            )
+        except Exception as e:
+            self.logger.debug("[MEMORY] vec upsert skipped for %s: %s", entry.key, e)
+
+    def enable_vector_search(self, embedder=None, backfill: bool = True) -> bool:
+        """Attach FastEmbed (or injected embedder) and backfill existing non-redacted memories."""
+        if not getattr(self, "_vec_enabled", False):
+            return False
+        if embedder is None:
+            try:
+                from fastembed import TextEmbedding
+                embedder = TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
+            except Exception as e:
+                self.logger.debug("[MEMORY] FastEmbed unavailable: %s", e)
+                return False
+        self._vec_embedder = embedder
+        if backfill:
+            with self._lock:
+                entries = [e for e in self._entries.values() if not e.metadata.get("redacted")]
+            try:
+                with self._vec_db() as vconn:
+                    for e in entries:
+                        self._upsert_vec_conn(vconn, e)
+            except Exception as e:
+                self.logger.debug("[MEMORY] vec backfill failed: %s", e)
+        return True
 
     @staticmethod
     def _ensure_fts(conn) -> bool:
@@ -457,9 +524,9 @@ class MemoryManager:
         try:
             import sqlite_vec
             qvec = list(embedder.embed([query]))[0].tolist()
-            with self._db() as conn:
-                rows = conn.execute(
-                    "SELECT key FROM memories_vec WHERE embedding MATCH ? ORDER BY distance LIMIT ?",
+            with self._vec_db() as vconn:
+                rows = vconn.execute(
+                    "SELECT key FROM memories_vec WHERE embedding MATCH ? AND k = ? ORDER BY distance",
                     (sqlite_vec.serialize_float32(qvec), limit),
                 ).fetchall()
             return {r[0] for r in rows}

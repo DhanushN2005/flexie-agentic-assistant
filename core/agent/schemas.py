@@ -35,12 +35,21 @@ class AgentActionSchema(BaseModel):
         return self
 
 
-def validate_action_dict(data: dict[str, Any]) -> dict[str, Any] | None:
-    """Validate and normalize a parsed agent JSON dict using Pydantic."""
+def validate_action_with_error(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """Validate and normalize a parsed agent JSON dict using Pydantic, returning (dict, error_reason)."""
     if not isinstance(data, dict):
-        return None
+        return None, "reply must be a JSON object"
     try:
         parsed = AgentActionSchema.model_validate(data)
-        return parsed.model_dump(exclude_none=True)
-    except Exception:
-        return None
+        return parsed.model_dump(exclude_none=True), ""
+    except Exception as exc:
+        errs = exc.errors() if hasattr(exc, "errors") else None
+        if errs:
+            return None, str(errs[0].get("msg", exc))[:200]
+        return None, str(exc).splitlines()[0][:200]
+
+
+def validate_action_dict(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate and normalize a parsed agent JSON dict using Pydantic."""
+    validated, _err = validate_action_with_error(data)
+    return validated
