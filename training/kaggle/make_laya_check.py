@@ -55,8 +55,12 @@ Then **Run All** (about 10-20 minutes). The results go back to the private repo;
 `python -m training.kaggle.make_laya_check --fetch`.
 """)
     code("""
-import os, subprocess, torch
+import os
+import subprocess
+
+import torch
 from kaggle_secrets import UserSecretsClient
+
 os.environ["HF_TOKEN"] = UserSecretsClient().get_secret("HF_TOKEN")      # never printed
 print(subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout)
 assert torch.cuda.is_available(), "No GPU: Settings > Accelerator > GPU T4 x2, then restart."
@@ -66,10 +70,15 @@ assert torch.cuda.is_available(), "No GPU: Settings > Accelerator > GPU T4 x2, t
 """)
     md("## 1. Download the checkpoint and the eval bundle")
     code(f"""
-import shutil, zipfile
+import shutil
+import zipfile
 from pathlib import Path
+
 from huggingface_hub import snapshot_download
-W = Path("/kaggle/working"); DL = W / "dl"; FLEX = W / "flexie"
+
+W = Path("/kaggle/working")
+DL = W / "dl"
+FLEX = W / "flexie"
 snapshot_download("{REPO}", token=os.environ["HF_TOKEN"], local_dir=str(DL),
                   allow_patterns=["laya_state/best/*", "laya_state/best/encoder/*", "laya_state/best/tokenizer/*",
                                   "eval_bundle/*"])
@@ -92,13 +101,19 @@ print(open("training/out/laya-kaggle-best/flexie_calibration.json").read())
 """)
     md("## 4. What FLEXIE_LAYA=on would do: how often Laya decides alone, and its error rate when it does")
     code("""
-import json, time
+import json
+import time
+
 from training.laya_eval import FlexieLaya
+
 fl = FlexieLaya("training/out/laya-kaggle-best")
-rows = [json.loads(l) for l in open("evals/tasks/hard_eval.jsonl", encoding="utf-8") if l.strip()]
-auto = wrong_auto = acted_wrong = 0; lat = []
+rows = [json.loads(line) for line in open("evals/tasks/hard_eval.jsonl", encoding="utf-8") if line.strip()]
+auto = wrong_auto = acted_wrong = 0
+lat = []
 for r in rows:
-    t = time.perf_counter(); d = fl.decide(r["text"]); lat.append(time.perf_counter() - t)
+    t = time.perf_counter()
+    d = fl.decide(r["text"])
+    lat.append(time.perf_counter() - t)
     if d["route"] == "auto":
         auto += 1
         right = d["kind"] == r["kind"] and (r["kind"] != "act" or d["intent"] == r["intent"])
@@ -115,7 +130,9 @@ json.dump(summary, open("/kaggle/working/laya_auto.json", "w"), indent=2)
     md("## 5. Upload the calibration and the reports to the private repo")
     code(f"""
 from huggingface_hub import HfApi
-stamp = time.strftime("%Y%m%d-%H%M%S"); api = HfApi(token=os.environ["HF_TOKEN"])
+
+stamp = time.strftime("%Y%m%d-%H%M%S")
+api = HfApi(token=os.environ["HF_TOKEN"])
 for src, name in [("training/out/laya-kaggle-best/flexie_calibration.json", "flexie_calibration.json"),
                   ("/kaggle/working/laya_test.txt", "laya_test.txt"), ("/kaggle/working/laya_hard.txt", "laya_hard.txt"),
                   ("/kaggle/working/laya_auto.json", "laya_auto.json")]:

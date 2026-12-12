@@ -512,7 +512,8 @@ def handle_app_op(orch, c, silent):
 
     # ── Simple: "open chrome" / "open edge" ────────────────────────────────
     browser_hit = next((b for b in _BROWSER_APPS if b in cl), None)
-    is_close = "close" in cl or "kill" in cl
+    # "quit spotify" / "exit notepad" / "terminate word" close too; only "close"/"kill" counted before, so they opened the app
+    is_close = bool(re.search(r"\b(?:close|kill|quit|exit|terminate|shut)\b", cl))
 
     if browser_hit and not is_close:
         return _open_browser_only(orch, browser_hit, silent=silent)

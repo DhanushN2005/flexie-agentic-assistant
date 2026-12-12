@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from difflib import get_close_matches
 from functools import lru_cache
@@ -711,6 +712,25 @@ def _power_guard(command: str, result: tuple) -> tuple:
     if not _POWER_LEAD.match(t):
         return ("conversational", 0.0)            # a statement or question that mentions a power word
     return result
+
+
+# "exit notepad" / "quit the browser" name another app: close it. Only a bare "exit" / "quit", or Flexie itself
+# ("exit flexie", "quit yourself", "goodbye"), ends Flexie. Before this guard, "exit chrome" quit Flexie.
+_EXIT_VERB = re.compile(r"^\s*(?:please\s+)?(?:exit|quit|terminate|close)(?:\s+out)?(?:\s+of)?\s+(?:the\s+|my\s+)?(?P<obj>.+?)"
+                        r"[\s.!]*$", re.I)
+_EXIT_SELF = re.compile(r"^(?:flexi\w*|yourself|you|the\s+assistant|assistant|now|for\s+now|please|everything|"
+                        r"the\s+app|this\s+app|program|the\s+program)$", re.I)
+
+
+def _exit_guard(command: str, result: tuple) -> tuple:
+    m = _EXIT_VERB.match(" ".join((command or "").lower().split()))
+    if m and not _EXIT_SELF.match(m.group("obj").strip()):
+        return "app_op", 0.95
+    return result
+
+
+def _synonyms_on() -> bool:
+    return os.environ.get("FLEXIE_ROUTER_SYNONYMS", "on").strip().lower() not in ("0", "off", "false", "no")
 
 
 class IntentRouter:
@@ -1564,9 +1584,24 @@ class IntentRouter:
                 return "conversational", 0.0, {}
 
     def route(self, command: str) -> tuple[str, float]:
+        result = self._guarded(command)
+        # Second chance (core/router_synonyms.py): an unrecognised phrasal verb ("bring up the calculator", "crank it
+        # up") is retried in its plain form. Exact commands that already route are never rewritten.
+        if (result[0] == "conversational" or result[1] < 0.8) and _synonyms_on():
+            from core.router_synonyms import rewrite
+            alt = rewrite(command)
+            if alt and alt != command.strip().lower():
+                again = self._guarded(alt)
+                if again[0] != "conversational" and again[1] >= 0.9:
+                    return again[0], 0.9
+        return result
+
+    def _guarded(self, command: str) -> tuple[str, float]:
         result = self._route(command)
         if result and result[0] == "power":
             return _power_guard(command, result)
+        if result and result[0] == "exit":
+            return _exit_guard(command, result)
         return result
 
     def _route(self, command: str) -> tuple[str, float]:
