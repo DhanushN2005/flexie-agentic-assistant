@@ -15,6 +15,19 @@ from utils.paths import data_file
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), '.env'), override=False)
 
 
+def _default_browsers_path() -> None:
+    """Point Playwright at browsers installed next to the project (``../ms-playwright``) when that folder exists, so they
+    can live on another drive than C:. An explicit PLAYWRIGHT_BROWSERS_PATH (environment or .env) always wins."""
+    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip():
+        return
+    candidate = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ms-playwright")
+    if os.path.isdir(candidate):
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = candidate
+
+
+_default_browsers_path()
+
+
 def _vault_file() -> str:
     return os.getenv("FLEXIE_VAULT_PATH") or data_file("flexie_vault.bin")
 

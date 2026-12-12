@@ -977,7 +977,11 @@ pip install -r requirements.txt
 # pip install -r requirements-optional.txt     (or single lines from it)
 # REST API deps (fastapi, uvicorn, httpx) are already in requirements.txt
 
-# 3. Playwright
+# 3. Playwright. Flexie's browser runs on the installed Google Chrome (channel "chrome"); the bundled Chromium is the
+#    fallback for headless checks. To keep the ~1 GB of browsers off C:, install them into a folder named
+#    "ms-playwright" next to the project folder: Flexie finds it there by itself (utils/config.py), and an explicit
+#    PLAYWRIGHT_BROWSERS_PATH in the environment or .env always wins.
+set PLAYWRIGHT_BROWSERS_PATH=E:\HACKATHON\flexiee\ms-playwright
 python -m playwright install chromium
 
 # 4. Settings: copy the sample and fill in what you use (every key is optional; see the comments in it)
