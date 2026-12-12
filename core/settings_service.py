@@ -275,8 +275,10 @@ def check_ollama(url: str | None = None, timeout: float = 4.0) -> dict:
         r.raise_for_status()
         models = r.json().get("models", [])
     except Exception as e:  # noqa: BLE001
-        out["error"] = (f"Ollama didn't answer at {base} ({type(e).__name__}). "
-                        + (out.get("note") or "Is it running? Start it with: ollama serve"))
+        note = out.get("note") or ""
+        hint = "Start it with: ollama serve" if "ollama serve" not in note else ""
+        detail = f"{note} {hint}".strip() if note else "Is it running? Start it with: ollama serve"
+        out["error"] = f"Ollama didn't answer at {base} ({type(e).__name__}). {detail}"
         return out
     out["ok"] = True
     out["models"] = [{"name": str(m.get("name", "")), "size_gb": round(float(m.get("size", 0)) / 1e9, 1)}

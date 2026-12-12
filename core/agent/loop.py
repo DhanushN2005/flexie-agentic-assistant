@@ -96,28 +96,35 @@ class AgentResult(NamedTuple):
     status: str
 
 
-def parse_action(text: str) -> dict | None:
-    """First JSON object in the model's reply (tolerates code fences and chatter). None if there is no usable action."""
+def parse_action_with_error(text: str) -> tuple[dict | None, str]:
+    """Parse and Pydantic-validate the first JSON object in the model's reply, returning (action, err)."""
     if not isinstance(text, str) or not text.strip():
-        return None
+        return None, "empty reply"
+    from core.agent.schemas import validate_action_with_error
     decoder = json.JSONDecoder()
+    last_err = "no JSON object found"
     for i, ch in enumerate(text):
         if ch != "{":
             continue
         try:
             obj, _end = decoder.raw_decode(text[i:])
-        except ValueError:
+        except ValueError as ve:
+            last_err = f"JSON syntax error: {ve}"
             continue
         if not isinstance(obj, dict):
+            last_err = "JSON root must be an object"
             continue
-        from core.agent.schemas import validate_action_dict
-        validated = validate_action_dict(obj)
+        validated, err = validate_action_with_error(obj)
         if validated is not None:
-            return validated
-        if isinstance(obj.get("tool"), str) or isinstance(obj.get("final"), str) or isinstance(obj.get("ask"), str) \
-                or obj.get("chat") is True or (isinstance(obj.get("tools"), list) and obj["tools"]):
-            return obj
-    return None
+            return validated, ""
+        last_err = err or "invalid action keys"
+    return None, last_err
+
+
+def parse_action(text: str) -> dict | None:
+    """First JSON object in the model's reply (tolerates code fences and chatter). None if there is no usable action."""
+    action, _err = parse_action_with_error(text)
+    return action
 
 
 def _now_text() -> str:
@@ -385,11 +392,14 @@ def run(orch, text: str, tools: dict[str, Tool] | None = None, brain=None, trans
         if time.monotonic() - started > budget_seconds and did_something:
             _say(orch, "That is taking too long, so I stopped. Tell me which part you want me to retry.")
             return AgentResult(True, "timeout")
-        action = parse_action(raw) if raw else None
+        action, parse_err = parse_action_with_error(raw) if raw else (None, "empty reply")
         if action is None:
             bad_json += 1
             if raw and bad_json < 2:
-                transcript.append("SYSTEM: your last reply was not valid JSON. Reply with exactly one JSON object.")
+                transcript.append(
+                    f"SYSTEM: your last reply was invalid ({parse_err}). "
+                    "Reply with exactly one valid JSON object matching tool, tools, final, ask, or chat."
+                )
                 continue
             if not did_something:
                 return AgentResult(False, "model_unavailable" if not raw else "unparsable")

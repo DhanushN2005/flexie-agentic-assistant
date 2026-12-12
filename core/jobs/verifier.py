@@ -624,7 +624,9 @@ def _probe(port: int) -> str | None:
     for url in (f"http://{_LOOPBACK}:{port}", f"http://{_LOOPBACK}:{port}/health", f"http://localhost:{port}"):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "FlexieVerifier/2.0"})
-            with urllib.request.urlopen(req, timeout=1.0) as resp:
+            # Never send localhost smoke probes through an environment HTTP_PROXY
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=1.0) as resp:
                 if resp.status < 400:
                     return url
         except Exception as _e:
