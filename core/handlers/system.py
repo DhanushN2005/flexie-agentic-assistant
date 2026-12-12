@@ -100,7 +100,7 @@ def handle_exit(orch):
     except Exception as e:
         logging.debug("[handle_exit] bridge stop failed: %s: %s", type(e).__name__, e)
     try:
-        from core.handlers.mobile import stop_gateway        # the LAN gateway must not outlive Flexie
+        from core.handlers.mobile import stop_gateway  # the LAN gateway must not outlive Flexie
         stop_gateway()
     except Exception as e:
         logging.debug("[handle_exit] bridge stop failed: %s: %s", type(e).__name__, e)
@@ -182,11 +182,22 @@ def handle_snap(orch, c):
 VOLUME_STEP = 10      # one "volume up/down" moves this many points (5 was too small to notice)
 
 
+def _number_words(text: str) -> list[int]:
+    """'twenty five' -> [25]. 'a'/'an' are not numbers here ('turn it up a bit' must not mean 1)."""
+    from utils.voice_parse import parse_number
+    t = re.sub(r"\b(?:a|an)\b", " ", text or "")
+    if not re.search(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+                     r"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b", t):
+        return []
+    v = parse_number(t)
+    return [int(v)] if v is not None else []
+
+
 def handle_volume(orch, c, silent):
     """Volume up / down / set / mute / unmute. Reads the real value first and the real value back after,
     so what Flexie says is what Windows now has."""
     c = (c or "").lower()
-    nums = get_numbers(c)
+    nums = get_numbers(c) or _number_words(c)
     curr = SystemCtrl.get_volume()
     if curr is None:
         orch.speak("I can't reach the Windows volume control right now, so I haven't changed anything.")
@@ -222,7 +233,11 @@ def handle_volume(orch, c, silent):
         elif is_down:
             target = curr - step
         else:
-            target = 50
+            # No number, no up/down: "what's the volume?" / "volume" is a question. Report it, change nothing
+            # (this used to SET the volume to 50).
+            if not silent:
+                orch.speak("Muted." if muted else f"Volume is {curr} percent.")
+            return True
         target = max(0, min(100, int(target)))
         ok = SystemCtrl.set_volume(target)
         if ok and muted and target > 0:
@@ -255,7 +270,7 @@ def handle_brightness(orch, c, silent):
     """Brightness up / down / set. "increase brightness" used to set it to 70 whatever it was."""
     c = (c or "").lower()
     words = set(re.findall(r"[a-z']+", c))
-    nums = get_numbers(c)
+    nums = get_numbers(c) or _number_words(c)
     curr = SystemCtrl.get_brightness()
     is_up = bool(words & {"up", "increase", "raise", "brighter", "brighten", "higher", "boost"})
     is_down = bool(words & {"down", "decrease", "lower", "dim", "dimmer", "darker", "reduce", "drop"})
@@ -275,7 +290,10 @@ def handle_brightness(orch, c, silent):
     elif words & {"min", "minimum"}:
         target = 5
     else:
-        target = 70
+        # "what's the brightness?" / "brightness": a question. Report it, change nothing (it used to set 70).
+        if not silent:
+            orch.speak(f"Brightness is {curr} percent." if curr is not None else "I can't read this screen's brightness.")
+        return True
     target = max(0, min(100, int(target)))
     SystemCtrl.set_brightness(target)
     if curr is not None and hasattr(orch, "push_undo"):

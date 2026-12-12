@@ -40,7 +40,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from training.real_data import PII, SKIP_INTENTS, _clean  # noqa: E402  (reuse real_data's normalisation + privacy filter)
+from training.real_data import (  # noqa: E402  (reuse real_data's normalisation + privacy filter)
+    SKIP_INTENTS,
+    _clean,
+)
 
 CONFIDENT = 0.9
 CORRECTION_WINDOW = 120.0           # seconds: "no I meant ..." must follow the command it corrects
@@ -200,7 +203,7 @@ def merge(events: list[Event], telemetry: list[dict], perf: list[dict]) -> list[
 
 def mark_corrections(events: list[Event]) -> list[Event]:
     """A command followed (within the window) by "wrong" / "no I meant X" was corrected by the user."""
-    for prev, nxt in zip(events, events[1:]):
+    for prev, nxt in zip(events, events[1:], strict=False):
         if nxt.ts - prev.ts > CORRECTION_WINDOW or _CORRECTION.search(normalise(prev.text)):
             continue
         if _CORRECTION.search(normalise(nxt.text)):

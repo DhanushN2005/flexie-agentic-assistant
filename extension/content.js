@@ -236,23 +236,38 @@
       if (window.find) {
         window.find(request.text, false, false, true, false, false, false);
       }
-      // Also highlight every matching text node
-      let count = 0;
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      const matches = [];
+      // Clear the highlights of an earlier search, then mark every occurrence (collected first: wrapping while
+      // walking made the walker meet the same text again inside the new <mark> and count it up to the cap).
+      document.querySelectorAll("mark[data-flexie-find]").forEach(m => { m.replaceWith(document.createTextNode(m.textContent)); });
+      document.body.normalize();
+      const nodes = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode: n => (n.parentElement && /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(n.parentElement.tagName))
+          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
       let node;
-      while ((node = walker.nextNode()) && count < 30) {
-        if (node.nodeValue.toLowerCase().includes(query)) {
-          const span = document.createElement("mark");
-          span.style.backgroundColor = "rgba(0, 242, 255, 0.35)";
-          span.style.color = "inherit";
-          span.style.borderRadius = "2px";
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          try { range.surroundContents(span); matches.push(node.nodeValue.slice(0, 60)); count++; }
-          catch (_) {}
+      while ((node = walker.nextNode())) { if (node.nodeValue.toLowerCase().includes(query)) nodes.push(node); }
+      let count = 0;
+      const matches = [];
+      for (const textNode of nodes) {
+        let rest = textNode;
+        while (rest && count < 200) {
+          const at = rest.nodeValue.toLowerCase().indexOf(query);
+          if (at < 0) break;
+          const hit = rest.splitText(at);
+          rest = hit.splitText(query.length);
+          const mark = document.createElement("mark");
+          mark.dataset.flexieFind = "1";
+          mark.style.backgroundColor = "rgba(0, 242, 255, 0.35)";
+          mark.style.color = "inherit";
+          mark.style.borderRadius = "2px";
+          hit.parentNode.insertBefore(mark, hit);
+          mark.appendChild(hit);
+          if (matches.length < 5) matches.push((textNode.nodeValue + hit.nodeValue + rest.nodeValue).trim().slice(0, 60));
+          count++;
         }
       }
+      const first = document.querySelector("mark[data-flexie-find]");
+      if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
       sendResponse({ ok: true, matchCount: count, previews: matches.slice(0, 5) });
       return true;
     }

@@ -17,7 +17,22 @@ import time
 import urllib.request
 from pathlib import Path
 
-from training.templates import *  # noqa: F401,F403
+from training.templates import (  # noqa: F401 - the slot lists the templates fill
+    APPS,
+    CITIES,
+    FAMILIES,
+    LANGS,
+    NOTES,
+    NUMS,
+    PEOPLE,
+    PROJECTS,
+    SONGS,
+    TIMES,
+    TOPICS,
+    URLS,
+    VOL,
+    WORDS,
+)
 from training.templates2 import FAMILIES2, SLOTS2
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -41,7 +56,7 @@ def canonical() -> None:
             combos = list(itertools.product(*[SLOTS[n] for n in names])) or [()]
             random.shuffle(combos)
             for combo in combos[:12]:
-                c = t.format(**dict(zip(names, combo)))
+                c = t.format(**dict(zip(names, combo, strict=False)))
                 if c in seen:
                     continue
                 seen.add(c)
@@ -65,7 +80,7 @@ def canonical2() -> None:
             combos = list(itertools.product(*[slots[n] for n in names])) or [()]
             random.shuffle(combos)
             for combo in combos[:10]:
-                c = t.format(**dict(zip(names, combo)))
+                c = t.format(**dict(zip(names, combo, strict=False)))
                 if c in seen:
                     continue
                 seen.add(c)
@@ -108,13 +123,13 @@ def _groq(prompt: str) -> str:
 
 def _lines(text: str) -> list[str]:
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
-    return [re.sub(r"^[\-\*\d\.\)\s\"']+|[\"']+$", "", l).strip() for l in text.splitlines() if l.strip()]
+    return [re.sub(r"^[\-\*\d\.\)\s\"']+|[\"']+$", "", ln).strip() for ln in text.splitlines() if ln.strip()]
 
 
 def paraphrase(src: str = "canonical.jsonl", dst: str = "paraphrased.jsonl") -> None:
-    rows = [json.loads(l) for l in (DATA / src).read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(ln) for ln in (DATA / src).read_text(encoding="utf-8").splitlines()]
     out_path = DATA / dst
-    done = {json.loads(l)["command"] for l in out_path.read_text(encoding="utf-8").splitlines()} if out_path.exists() else set()
+    done = {json.loads(ln)["command"] for ln in out_path.read_text(encoding="utf-8").splitlines()} if out_path.exists() else set()
     todo = [r for r in rows if r["command"] not in done]
     print(f"{len(todo)} commands to paraphrase")
     with out_path.open("a", encoding="utf-8") as f:
@@ -173,12 +188,12 @@ def extras2() -> None:
 
 
 def split() -> None:
-    rows = [json.loads(l) for l in (DATA / "paraphrased.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(ln) for ln in (DATA / "paraphrased.jsonl").read_text(encoding="utf-8").splitlines()]
     by_command: dict[str, dict] = {}
     for name in ("paraphrased2.jsonl", "paraphrased2_claude.jsonl"):       # Groq's wordings + Claude-authored ones, merged per command
         if (DATA / name).exists():
-            for l in (DATA / name).read_text(encoding="utf-8").splitlines():
-                r = json.loads(l)
+            for ln in (DATA / name).read_text(encoding="utf-8").splitlines():
+                r = json.loads(ln)
                 prev = by_command.get(r["command"])
                 if prev is None:
                     by_command[r["command"]] = r
@@ -187,7 +202,7 @@ def split() -> None:
     rows += list(by_command.values())
     for extra in ("extras.jsonl", "extras2.jsonl", "extras3.jsonl", "extras4.jsonl", "extras5.jsonl", "extras6.jsonl", "extras7.jsonl", "extras8.jsonl", "extras9.jsonl", "extras10.jsonl"):
         if (DATA / extra).exists():
-            rows += [json.loads(l) for l in (DATA / extra).read_text(encoding="utf-8").splitlines()]
+            rows += [json.loads(ln) for ln in (DATA / extra).read_text(encoding="utf-8").splitlines()]
     random.shuffle(rows)
     # Stratified by intent: a canonical command still never appears in two splits, but EVERY intent with enough commands gets
     # some in val and test (a purely random split left 38 intents with no validation row and 33 with no test row).

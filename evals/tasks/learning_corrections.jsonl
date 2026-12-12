@@ -9,7 +9,7 @@
 {"phrase": "shut the browser", "expected": "app_op", "canonical": "close chrome", "router_before": "conversational", "router_conf": 0.0}
 {"phrase": "how much juice is left", "expected": "status", "canonical": "battery status", "router_before": "conversational", "router_conf": 0.0}
 {"phrase": "jot this down buy milk", "expected": "take_note", "canonical": "take a note buy milk", "router_before": "conversational", "router_conf": 0.0}
-{"phrase": "skip this one", "expected": "youtube", "canonical": "next track", "router_before": "conversational", "router_conf": 0.0}
+{"phrase": "move on from this tune", "expected": "youtube", "canonical": "next track", "router_before": "conversational", "router_conf": 0.0}
 {"phrase": "read me my emails", "expected": "mail_check", "canonical": "check my email", "router_before": "conversational", "router_conf": 0.0}
 {"phrase": "what's it like out", "expected": "weather", "canonical": "weather", "router_before": "conversational", "router_conf": 0.0}
 {"phrase": "too dark in here", "expected": "media", "canonical": "brightness up", "router_before": "conversational", "router_conf": 0.0}

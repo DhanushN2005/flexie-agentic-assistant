@@ -133,3 +133,19 @@ flexie_audit.*.jsonl
 .flexie_learning_shadow.jsonl
 lessons.jsonl
 workspace/agent_projects/
+
+# Runtime files written in the project root (audit, perf, schedule, session, lessons, shadow logs)
+flexie_audit.jsonl
+flexie_perf.jsonl
+lessons.jsonl
+flexie_schedule.json
+flexie_session_state.json
+*.log.[0-9]*
+*.lock
+.flexie_laya_shadow.jsonl
+.flexie_translator_shadow.jsonl
+workspace/agent_projects/
+training/out/
+training/data_private/
+.tmp_audit/
+workspace/.flexie_turns.jsonl

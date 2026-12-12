@@ -2,8 +2,6 @@
 import re
 from pathlib import Path
 
-import pytest
-
 PAGE = (Path(__file__).resolve().parents[1] / "interface" / "web_ui_v2.html").read_text(encoding="utf-8")
 
 
@@ -19,7 +17,7 @@ def test_about_links_open_safely():
 
 
 def test_new_page_code_never_parses_html():
-    js = PAGE[PAGE.index("var features = null;"):PAGE.index("function showView(v) {")]
+    js = PAGE[PAGE.index("var features = null"):PAGE.index("function showView(v) {")]
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js
 
 
@@ -40,6 +38,7 @@ def test_ollama_check_refuses_remote_hosts():
 
 def test_ollama_check_lists_models(monkeypatch):
     import requests
+
     from core import settings_service as ss
 
     class R:
@@ -57,6 +56,7 @@ def test_ollama_check_lists_models(monkeypatch):
 
 def test_ollama_check_down(monkeypatch):
     import requests
+
     from core import settings_service as ss
 
     def boom(url, timeout):
@@ -72,3 +72,56 @@ def test_env_example_has_no_real_keys():
         if re.match(r"^[A-Z_]*(KEY|TOKEN|PASS)=", line):
             assert line.split("=", 1)[1].strip() == "", line
     assert "OLLAMA_MODEL=qwen3:4b-instruct-2507-q4_K_M" in env
+
+
+def test_features_have_names_categories_and_safety_flags():
+    from core.capability_answers import features_payload
+    f = features_payload()
+    by = {c["intent"]: c for c in f["commands"]}
+    assert by["app_op"]["title"] == "Open or close apps" and by["app_op"]["category"] == "System & PC"
+    assert by["power"]["risky"] and by["file_delete"]["risky"] and not by["calc"]["risky"]
+    assert by["calendar_confirm"]["follow_up"] and not by["calendar_read"]["follow_up"]
+    assert by["mail_check"]["requirement"] == "setup" and by["calc"]["requirement"] == "local"
+    names = {g["name"] for g in f["groups"]}
+    assert {c["category"] for c in f["commands"]} <= names                # every command sits in a real category
+
+
+def test_remove_key_writes_an_empty_value(monkeypatch):
+    from core import settings_service as ss
+    written = {}
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_" + "x" * 30)
+    monkeypatch.setattr(ss.Config, "set_many_keys", classmethod(lambda cls, u: written.update(u) or True))
+    n, problems = ss.apply({"remove": ["groq", "nope"]})
+    assert n == 1 and written == {"GROQ_API_KEY": ""} and problems == ["unknown provider: nope"]
+
+
+def test_provider_test_reports_status_without_leaking_the_key(monkeypatch):
+    from core import settings_service as ss
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    assert ss.test_provider(object(), "openai")["status"] == "not_configured"
+    secret = "gsk_" + "s" * 40
+    monkeypatch.setenv("GROQ_API_KEY", secret)
+
+    class PM:
+        def _by_name(self, n):
+            return object()
+
+        def _call_provider(self, *a, **k):
+            raise RuntimeError("401 invalid key " + secret)
+
+    class B:
+        provider_manager = PM()
+    r = ss.test_provider(B(), "groq")
+    assert r["status"] == "failed" and secret not in r["error"] and r["ms"] is not None
+
+    class PM2(PM):
+        def _call_provider(self, *a, **k):
+            return "OK"
+    B.provider_manager = PM2()
+    r = ss.test_provider(B(), "groq")
+    assert r["ok"] and r["status"] == "connected"
+
+
+def test_page_never_says_running_for_unknown_services():
+    assert "SVC = { ok: ['o', 'Running'" in PAGE and "unknown: ['n', 'Unknown'" in PAGE
+    assert "else if (!online) st = 'unknown'" in PAGE                     # offline: provider rows are Unknown, not Running

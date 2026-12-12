@@ -3,10 +3,10 @@ import json
 import os
 
 import pytest
+from test_danger_gate import make_controller
 
 from core import approval_store as aps
 from core.approval_store import ALWAYS_ALLOW, ALWAYS_DENY, ApprovalStore, parse_remember_reply
-from test_danger_gate import make_controller
 
 
 # ───────────── signatures ─────────────

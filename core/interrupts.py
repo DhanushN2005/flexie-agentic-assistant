@@ -26,7 +26,7 @@ STOP_WORDS = frozenset({"stop", "halt", "quiet", "silence", "silent", "enough", 
 # Words that say WHAT to stop: talking, reading out an answer...
 SPEECH_WORDS = frozenset({
     "telling", "talking", "speaking", "reading", "saying", "going", "yapping", "rambling", "narrating", "answering",
-    "replying", "explaining", "listing", "chatting", "blabbering", "speaking", "repeating"})
+    "replying", "explaining", "listing", "chatting", "blabbering", "repeating"})
 # Harmless words that may surround a stop request without changing its meaning.
 FILLER_WORDS = frozenset({
     "please", "pls", "plz", "now", "it", "that", "this", "right", "up", "already", "just", "ok", "okay", "hey", "flexie",

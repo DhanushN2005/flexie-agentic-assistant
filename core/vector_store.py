@@ -118,17 +118,34 @@ class VectorStore:
         except Exception:
             return False
 
+    @staticmethod
+    def _ollama_has_model(name: str) -> bool:
+        """Is ``name`` (with or without a ':tag') installed in the local Ollama?"""
+        try:
+            import json
+            from urllib.request import Request, urlopen
+            with urlopen(Request(f"{_ollama_base()}/api/tags"), timeout=0.8) as r:
+                models = [m.get("name", "") for m in json.load(r).get("models", [])]
+        except Exception:  # noqa: BLE001
+            return False
+        want = (name or "").strip()
+        return any(m == want or m.split(":")[0] == want.split(":")[0] for m in models)
+
     def _init_chroma(self):
         try:
             import chromadb
             embedding_fn = None
-            if self._ollama_available():
+            if self._ollama_available() and self._ollama_has_model(self.EMBED_MODEL):
+                # Only a model that is already installed: never trigger a pull (no surprise downloads). Without it
+                # Chroma's own small default embedder is used.
                 try:
                     from chromadb.utils import embedding_functions
-                    embedding_fn = embedding_functions.OllamaEmbeddingFunction(
-                        api_endpoint=f"{_ollama_base()}/api/embeddings",
-                        model_name=self.EMBED_MODEL
-                    )
+                    try:                                       # chromadb >= 0.6 / 1.x
+                        embedding_fn = embedding_functions.OllamaEmbeddingFunction(
+                            url=_ollama_base(), model_name=self.EMBED_MODEL)
+                    except TypeError:                          # older chromadb
+                        embedding_fn = embedding_functions.OllamaEmbeddingFunction(
+                            api_endpoint=f"{_ollama_base()}/api/embeddings", model_name=self.EMBED_MODEL)
                     # Different embedding models have different vector dimensions: a
                     # collection created with one must never be queried with another.
                     tag = re.sub(r"[^A-Za-z0-9_-]", "-", self.EMBED_MODEL)[:40]

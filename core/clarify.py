@@ -51,6 +51,6 @@ def handle_reply(orch, text: str):
             return None
     except Exception:  # noqa: BLE001
         pass
-    from core.queue_item import tagged          # an explanation of the first request: run both together
+    from core.queue_item import tagged  # an explanation of the first request: run both together
     orch.cmd_queue.put(tagged(f"{p['cmd']} (meaning: {reply})", "user"))
     return "executed"

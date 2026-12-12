@@ -118,7 +118,9 @@ def _from_temp(celsius, unit):
 _USAGE = "Say something like 'convert 100 dollars to rupees' or 'convert 5 kilometers to miles'."
 
 _CONVERT_RE = re.compile(
-    r"convert\s+(?:the\s+)?(-?[\d][\d.,]*|-?\.\d+)\s*([a-z]+(?: [a-z]+)?)\s+(?:to|into|in)\s+([a-z]+(?: [a-z]+)?)\s*[?.!]*\s*$"
+    # "convert 5 km to miles", and without "convert": "100 fahrenheit in celsius", "what is 5 kg in pounds"
+    r"(?:^|convert\s+|what(?:'s|\s+is)\s+|how\s+much\s+is\s+)(?:the\s+)?(-?[\d][\d.,]*|-?\.\d+)\s*([a-z]+(?: [a-z]+)?)"
+    r"\s+(?:to|into|in|as)\s+([a-z]+(?: [a-z]+)?)\s*[?.!]*\s*$"
 )
 
 
@@ -174,6 +176,8 @@ def _fmt(value: float) -> str:
 def handle_convert(orch, c):
     text = strip_wake(c).lower().replace("°", " ").strip()
     text = re.sub(r"\s+", " ", text)
+    from core.handlers.tools import _words_to_digits
+    text = _words_to_digits(text)                     # "convert five kg to pounds"
     m = _CONVERT_RE.search(text)
     if not m:
         orch.speak(_USAGE)

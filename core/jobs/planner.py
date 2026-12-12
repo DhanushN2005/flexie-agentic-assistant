@@ -347,6 +347,9 @@ def clarify_request(
     return refined, assumptions
 
 
+_STARTER = re.compile(r"\b(?:starter|boiler\s*plate|template|scaffold|skeleton|hello\s*world)\b", re.I)
+
+
 def match_template(request: str) -> ProjectSpec | None:
     """Find a pre-built template matching request keywords."""
     c = request.lower()
@@ -445,10 +448,15 @@ def generate_project_spec(
     voice: Any = None,
     preferences: dict[str, str] | None = None,
 ) -> ProjectSpec:
-    # 1. Template match step on explicit user request
-    matched = match_template(user_request)
+    # 1. A pre-built template only when no model can plan, or when the user asked for a starter/boilerplate.
+    # It used to win on any keyword ("... with a simple html page" -> static_site, "flask" -> flask_api), so real
+    # requests were built as the same generic template and the planner below never ran.
+    have_model = bool(brain and hasattr(brain, "ask"))
+    wants_starter = bool(_STARTER.search(user_request or ""))
+    matched = match_template(user_request) if (wants_starter or not have_model) else None
     if matched:
-        logger.info("Using matched template: %s", matched.template_used)
+        logger.info("Using matched template: %s (%s)", matched.template_used,
+                    "asked for a starter" if wants_starter else "no model available")
         return matched
 
     # 2. Clarify step if vague

@@ -60,7 +60,7 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:  # noqa: BLE001
         pass
-    rows = [json.loads(l) for l in TASKS.read_text(encoding="utf-8").splitlines() if l.strip()]
+    rows = [json.loads(ln) for ln in TASKS.read_text(encoding="utf-8").splitlines() if ln.strip()]
     predict = laya(a.laya) if a.laya else baseline()
     kind_ok = act_intent_ok = acts = wrong_action = n_nonact = block_hit = blocks = false_block = nonblocks = 0
     per, lat, misses = {}, [], []

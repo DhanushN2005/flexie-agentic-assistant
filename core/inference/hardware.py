@@ -13,7 +13,7 @@ import platform
 import shutil
 import subprocess
 import threading
-from typing import Callable
+from collections.abc import Callable
 
 try:
     import psutil

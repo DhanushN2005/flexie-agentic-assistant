@@ -9,10 +9,9 @@ import types
 
 import pytest
 
-from core import doctor
+from core import doctor, profiles
 from core import feature_registry as fr
 from core import model_catalog as mc
-from core import profiles
 from core.inference import hardware
 
 RTX3050 = {"platform": "Windows", "cpu_count": 12, "cpu_physical": 6, "ram_gb": 15.3, "ram_available_gb": 6.0,
@@ -262,6 +261,7 @@ def test_profiles_do_not_pile_up(cfg):
 
 def test_battery_doubles_background_intervals_and_restores(cfg):
     import os
+
     from core.features import monitors, proactive
     tick, mail, loop = proactive.TICK_SECONDS, proactive.MAIL_EVERY_SECONDS, monitors.LOOP_TICK_S
     res = profiles.apply("battery", config=cfg)

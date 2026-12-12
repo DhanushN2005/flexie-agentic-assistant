@@ -61,7 +61,7 @@ class FlexieLaya:
 
 
 def _load(split: str):
-    return [json.loads(l) for l in (DATA / f"{split}.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    return [json.loads(ln) for ln in (DATA / f"{split}.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
 def _predict_all(fl: FlexieLaya, rows):

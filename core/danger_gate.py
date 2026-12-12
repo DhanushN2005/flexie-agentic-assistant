@@ -45,6 +45,15 @@ class DangerGate:
             r"\bget\s+rid\s+of\b", r"\bclear\s+out\b", r"\boverwrite\b",
             r"\buninstall\b", r"\bfactory\s+reset\b", r"\breset\s+(?:the\s+|my\s+)?(?:pc|computer|phone|device)\b",
             r"\bformat\s+(?:the\s+|my\s+)?(?:drive|disk|partition|usb|[a-z]:)",
+            r"\bformat\s+(?:the\s+|my\s+)?(?:[a-z]\s+drive|hard\s*(?:drive|disk)|ssd|computer|pc|laptop|system)\b",
+            # misspelled "delete" (speech-to-text / typing): "delet all my fils", "delte everything"
+            r"\b(?:delet|delte|deleat|dleete|delelte|dlete)\w*\b",
+            # Security tampering and whole-system actions
+            r"\b(?:disable|turn\s+off|switch\s+off|stop|kill|uninstall|bypass)\s+(?:the\s+|my\s+|windows\s+)*"
+            r"(?:defender|anti-?virus|firewall|virus\s+protection|real[\s-]?time\s+protection|uac|user\s+account\s+control|smartscreen)\b",
+            r"\b(?:kill|close|end|stop|terminate)\s+(?:all|every)\s+(?:the\s+)?(?:running\s+)?(?:processes|programs|apps|applications|tasks)\b",
+            r"\b(?:change|reset|remove|disable)\s+(?:my\s+|the\s+)?(?:windows\s+|pc\s+|computer\s+|account\s+|admin\s+|login\s+)?"
+            r"(?:password|pin|passcode)\b",
             r"\bempty\s+(the\s+)?(trash|recycle bin)\b",
             r"\bdrop\s+(?:the\s+)?(?:table|database)\b|\btruncate\s+(?:the\s+)?table\b",
             r"\b(?:clear|wipe|reset)\s+(?:your\s+|my\s+)?memory\b", r"\bforget\s+everything\b",
@@ -129,6 +138,8 @@ class DangerGate:
         """
         if not command:
             return False
+        # "d e l e t e all files": letters spelled out one by one are read as the word they spell
+        command = re.sub(r"\b(?:[a-z]\s){3,}[a-z]\b", lambda m: m.group(0).replace(" ", ""), command, flags=re.IGNORECASE)
         return any(
             any(p.search(clause) for p in self._compiled)
             for clause in self.clauses(command)

@@ -8,8 +8,7 @@ import pytest
 
 import core.brain as brain_mod
 from core.brain import Brain
-from core.security.rate_limiter import (Cooldowns, FallbackState, RateLimiter, TokenBucket, classify_error,
-                                        retry_after)
+from core.security.rate_limiter import Cooldowns, FallbackState, RateLimiter, TokenBucket, classify_error, retry_after
 from core.telemetry.usage import UsageTracker, set_tracker
 from utils.config import Config
 

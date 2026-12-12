@@ -637,8 +637,11 @@ class Brain:
                     break
 
     # ------------------------------------------------------------------ ask
-    def ask(self, prompt: str, img_path: str | None = None, system_override: str | None = None, use_chat: bool = False, use_rag: bool = True, max_tokens: int | None = None, history=None, expect_json: bool = False, validate=None, skip_local: bool = False) -> str:
+    def ask(self, prompt: str, img_path: str | None = None, system_override: str | None = None, use_chat: bool = False, use_rag: bool = True, max_tokens: int | None = None, history=None, expect_json: bool = False, validate=None, skip_local: bool = False, allow_search: bool = True) -> str:
         """Query the AI brain, with a short-lived LRU cache and optional RAG.
+
+        ``allow_search=False``: when no model answers, return "" instead of a web-search summary (code
+        generation must never receive search prose as if it were a file).
 
         ``expect_json`` / ``validate`` make a provider's reply acceptable only if it parses (a callable
         ``validate(text) -> bool``); an invalid or empty reply moves on to the next provider. A system
@@ -661,6 +664,8 @@ class Brain:
             extra["validate"] = validator
         if skip_local:
             extra["skip_local"] = True
+        if not allow_search:
+            extra["allow_search"] = False
 
         result = ""
         for attempt in range(2):
@@ -693,7 +698,7 @@ class Brain:
     def _active_provider() -> str:
         return str(getattr(Config, 'ACTIVE_PROVIDER', 'auto') or 'auto').lower()
 
-    def _ask_impl(self, prompt: str, img_path: str | None, system_override: str | None, use_chat: bool, use_rag: bool, max_tokens: int | None = None, history=None, validate=None, skip_local: bool = False) -> str:
+    def _ask_impl(self, prompt: str, img_path: str | None, system_override: str | None, use_chat: bool, use_rag: bool, max_tokens: int | None = None, history=None, validate=None, skip_local: bool = False, allow_search: bool = True) -> str:
         """Core ask logic (caching is handled by ask()).
 
         Returns an ``_Uncacheable`` string for anything that is not a real model answer.
@@ -917,7 +922,7 @@ class Brain:
                 return _Uncacheable(VISION_UNAVAILABLE_MSG)
             # A specific cloud provider was requested but failed: skip the local reasoning chain.
             if active not in ('auto', 'ollama'):
-                return self._final_failure(prompt, online, validate, invalid)
+                return self._final_failure(prompt, online, validate, invalid, allow_search)
 
         if img_path:  # offline, or no cloud vision answered: the local text models cannot see images
             return _Uncacheable(VISION_UNAVAILABLE_MSG)
@@ -932,7 +937,7 @@ class Brain:
         ollama_res = self._ask_ollama(prompt)
         if accept(ollama_res):
             return ollama_res
-        return self._final_failure(prompt, online, validate, invalid)
+        return self._final_failure(prompt, online, validate, invalid, allow_search)
 
     def _local_fallback(self, prompt, sys_p, max_tokens, history, validate, skip_local, active, accept, done: list):
         """Local Ollama (core/inference/ollama.py) standing in while every cloud model cools down. Once per ask."""
@@ -947,12 +952,12 @@ class Brain:
             return local
         return None
 
-    def _final_failure(self, prompt: str, online: bool, validate, invalid: list[str]) -> str:
+    def _final_failure(self, prompt: str, online: bool, validate, invalid: list[str], allow_search: bool = True) -> str:
         """Everything failed. The result is flagged uncacheable so the failure is never replayed."""
         if invalid:
             return _Uncacheable(invalid[0])  # a reply the validator disliked beats nothing; caller falls back
-        if validate is not None:
-            return _Uncacheable("")  # strict-format callers want "no answer", not search prose
+        if validate is not None or not allow_search:
+            return _Uncacheable("")  # strict-format / code callers want "no answer", not search prose
         if online:
             return _Uncacheable(self._ddg_search(prompt))
         return _Uncacheable("All AI providers are unavailable right now — online LLMs and local Ollama both failed. Check your internet connection or start Ollama if you'd like local processing.")

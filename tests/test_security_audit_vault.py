@@ -109,8 +109,8 @@ def test_feature_intents_match_and_answer(tmp_path, monkeypatch):
     monkeypatch.setenv("FLEXIE_AUDIT_LOG", str(tmp_path / "f.jsonl"))
     import importlib
 
-    from core import feature_registry as fr
     import core.features.audit as fa
+    from core import feature_registry as fr
     importlib.reload(fa)                                   # (re-)register even if another test reset the registry
     for intent, cmd in (("audit_today", "what did you do today"), ("audit_show", "show the audit log"),
                         ("audit_verify", "verify the audit log"), ("audit_show", "flexie show me the audit trail")):

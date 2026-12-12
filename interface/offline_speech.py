@@ -145,6 +145,11 @@ def _cuda_warmup(model) -> None:
         pass
 
 
+def whisper_ready() -> bool:
+    """faster-whisper is loaded and working, so its answer (even "no speech") is final."""
+    return _W.model is not None and not _W.load_error
+
+
 def get_whisper_model():
     """Lazy singleton. CUDA first when available; any CUDA error falls back to CPU int8. None when unavailable."""
     if _W.model is not None:
@@ -233,6 +238,9 @@ def clean_transcript(text: str) -> str:
 
 
 # Lazy WhisperModel load and segment joining. Flexie passes a float32 array straight to the model instead of writing a temp file.
+WHISPER_MAX_SECONDS = 15.0     # longest clip transcribed offline (the tail is kept)
+
+
 def transcribe_pcm(raw: bytes, sample_rate: int) -> str:
     """Transcribe raw 16-bit PCM. Returns "" on any failure so the caller's next tier runs."""
     if not raw:
@@ -248,12 +256,22 @@ def transcribe_pcm(raw: bytes, sample_rate: int) -> str:
         log.warning("faster-whisper: could not decode PCM: %s", e)
         return ""
 
+    if audio.size > WHISPER_MAX_SECONDS * WHISPER_SAMPLE_RATE:
+        audio = audio[-int(WHISPER_MAX_SECONDS * WHISPER_SAMPLE_RATE):]     # a command is never longer; keep the end
+
     def _run(m):
-        segments, _info = m.transcribe(audio, language="en", beam_size=1, vad_filter=True)
+        # One decoding pass: the default temperature fallback re-decodes up to 6 times when it hears no clear
+        # words (noise, TV), which is where most of the waiting went. Same text on real speech (measured).
+        segments, _info = m.transcribe(audio, language="en", beam_size=1, vad_filter=True, temperature=0.0,
+                                       condition_on_previous_text=False, without_timestamps=True)
         return "".join(seg.text for seg in segments)
 
+    if not _W.run_lock.acquire(timeout=2.0):
+        # still busy with an older clip: that clip is stale by now, and queueing behind it made every reply late
+        log.info("faster-whisper: busy with an earlier clip, skipping this one")
+        return ""
     try:
-        with _W.run_lock:
+        try:
             try:
                 text = _run(model)
             except Exception as e:  # noqa: BLE001
@@ -261,6 +279,8 @@ def transcribe_pcm(raw: bytes, sample_rate: int) -> str:
                 if cpu is None:
                     raise
                 text = _run(cpu)
+        finally:
+            _W.run_lock.release()
     except Exception as e:  # noqa: BLE001
         log.warning("faster-whisper: transcription failed: %s: %s", type(e).__name__, e)
         return ""

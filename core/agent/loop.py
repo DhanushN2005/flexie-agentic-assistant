@@ -152,9 +152,47 @@ def _history_text(orch, query: str) -> str:
         return ""
 
 
+def _live_text(orch) -> str:
+    """What is going on right now (music playing, a coding agent at work), so a follow-up is read in that light."""
+    bits = []
+    try:
+        yt = getattr(orch, "yt", None)
+        if yt is not None and yt.is_session_active():
+            title = getattr(yt, "last_video_title", None) or getattr(yt, "last_query", None)
+            bits.append("YouTube is open" + (f" and playing '{str(title)[:80]}'" if title else "")
+                        + ". A song, artist, movie or 'new/latest songs' request most likely means: play it.")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from core import coding_agents as ca
+        mgr = ca.CodingAgentManager.get_instance()
+        run = mgr.active_run()
+        if run is not None:
+            mins = int((time.time() - run.started) // 60)
+            bits.append(f"A coding agent ({run.agent_key}) is building '{ca.run_title(run)}' in the folder {run.cwd} "
+                        f"(status {run.status}, {mins} min, {run.files} files). Remarks about it, its permissions or "
+                        "packages are about that job: use its status/reply commands, never search files. 'Show it' / "
+                        f"'bring that on my screen' means: open folder {run.cwd}")
+        else:
+            last = mgr.latest()
+            if last is not None and time.time() - last.started < 3 * 3600:
+                bits.append(f"The last coding-agent project was '{ca.run_title(last)}' ({last.status}) in the folder "
+                            f"{last.cwd}. 'Show it' / 'open it' means: open folder {last.cwd}")
+    except Exception:  # noqa: BLE001
+        pass
+    hint = getattr(orch, "_agent_router_hint", None)
+    if hint and hint[0]:
+        bits.append(f"The keyword router guessed '{hint[0]}' ({hint[1]:.0%} sure). Use that unless the request or the "
+                    "context above clearly means something else.")
+    return ("Right now:\n- " + "\n- ".join(bits)) if bits else ""
+
+
 def _context_text(orch) -> str:
     """Small, factual hints so 'that mail' / 'the first one' can be resolved."""
     bits = []
+    live = _live_text(orch)
+    if live:
+        bits.append(live)
     eng = getattr(orch, "email", None)
     last = getattr(eng, "_last_inbox", None) if eng is not None else None
     if isinstance(last, list) and last:
@@ -416,6 +454,10 @@ def run(orch, text: str, tools: dict[str, Tool] | None = None, brain=None, trans
         if recent.count(sig) == 2:
             transcript.append("SYSTEM: you already made this exact call. Do not repeat it; use the result or finish.")
 
+        from core import ui_events
+        _n = sum(1 for line in transcript if line.startswith("ASSISTANT: {\"tool\""))
+        _label = str(args.get("command") or args.get("query") or args.get("text") or name) if isinstance(args, dict) else name
+        ui_events.step(orch, _n, _label, "running")              # popup: live "what I'm doing" steps
         try:
             result = tool.fn(orch, args)
         except Exception as e:  # noqa: BLE001
@@ -423,6 +465,7 @@ def run(orch, text: str, tools: dict[str, Tool] | None = None, brain=None, trans
             result = ToolResult(False, f"the tool crashed: {type(e).__name__}: {e}")
         if not isinstance(result, ToolResult):
             result = ToolResult(True, str(result))
+        ui_events.step(orch, _n, _label, "ok" if result.ok else "failed")
         if result.ok or (tool.risk != "read" and not result.no_effect):
             did_something = True
         safe_text, signals = injection.sanitize(result.text[:MAX_OBSERVATION], f"tool {name}")

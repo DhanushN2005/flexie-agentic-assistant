@@ -81,6 +81,8 @@ def find_wake_word(text: str, wake_words) -> tuple | None:
             return w, m.end()
     return None
 
+_BOOT_TIME = time.time()          # Flexie start, for the dashboard's uptime
+
 class FlexieOrchestrator:
     def __init__(self):
         import pythoncom
@@ -154,6 +156,12 @@ class FlexieOrchestrator:
         # FIX 12: Async speech queue — decouples TTS from the action worker thread
         # so speech never blocks command execution.
         self._speech_queue = queue.Queue()
+        # Voice muted: replies are shown (streamed) in the popup instead of spoken. FLEXIE_VOICE_MUTED=1 starts muted.
+        self.voice_muted = os.environ.get("FLEXIE_VOICE_MUTED", "").strip().lower() in ("1", "true", "yes", "on")
+        try:
+            self.voice.muted = self.voice_muted
+        except Exception:  # noqa: BLE001
+            pass
 
         # FIX 11: Per-action timeout map. Used by _blocking_execute to enforce
         # action-specific deadlines rather than relying solely on the global watchdog.
@@ -520,6 +528,8 @@ class FlexieOrchestrator:
         """Register something "undo that" can reverse. ``fn`` takes no arguments and returns a short sentence to say."""
         self.undo_stack.append(("fn", (label, fn, time.time())))
         del self.undo_stack[:-20]
+        from core import ui_events
+        ui_events.send(self, "UNDO", {"id": getattr(self, "_ui_turn", 0), "label": str(label)[:80]})   # popup: undo button
 
     def _try_preference_statement(self, c: str, silent: bool = False) -> bool:
         """Learn a clean preference statement and confirm it in one short sentence. False = not one; route normally."""
@@ -560,6 +570,30 @@ class FlexieOrchestrator:
         self._prefs_sent_at = now
         self.send_to_ui("PREFS", json.dumps([{"id": p["id"], "text": p["text"], "updated": p["updated"]} for p in self.preferences.all()]))
 
+    def _push_to_talk(self, start: bool):
+        """Hold-to-talk (popup mic button or Ctrl+Alt+Space): the next thing heard is a command, no wake word.
+        Pressing it while Flexie talks cuts the speech off first."""
+        if start:
+            try:
+                if getattr(self.voice, "is_speaking", False):
+                    self.voice.stop()
+            except Exception as _e:  # noqa: BLE001
+                logging.debug("PTT stop speech: %s", _e)
+            if not getattr(self, "_ptt_armed", False):
+                self._ptt_prev_active = self.active
+            self._ptt_armed = True
+            self._ptt_until = time.monotonic() + 20.0
+            self.active = True
+            self.send_to_ui("STATE", "LISTENING")
+        else:
+            self._ptt_until = min(getattr(self, "_ptt_until", 0.0), time.monotonic() + 6.0)   # finish the sentence
+
+    def _ptt_used(self):
+        """After one push-to-talk command (or its time-out), go back to sleep if Flexie was asleep before."""
+        if getattr(self, "_ptt_armed", False):
+            self._ptt_armed = False
+            self.active = getattr(self, "_ptt_prev_active", self.active)
+
     def _push_context(self):
         """Tell the dashboard what Flexie is holding in mind (names and ages only, never full paths)."""
         now = time.monotonic()
@@ -579,12 +613,19 @@ class FlexieOrchestrator:
         # long content is spoken as a summary offer instead of a wall of text.
         # The UI always receives the FULL text (SAY below), so the spoken
         # "I've posted the full text to your screen" claim stays TRUE.
+        if re.match(r'^\s*\{\s*"(?:tool|action|args|function)"\s*:', text):
+            # A model answered a chat turn with a tool call (seen: {"tool": "open_file", "args": {"path": "/home/..."}}).
+            # Never read JSON aloud or act on it here.
+            self.logger.warning("[TTS GUARD] model returned a tool call as chat text; not speaking it: %s", text[:160])
+            text = "Sorry, I didn't get what you want me to do. Could you say it another way?"
         full_text = text
         _cap = getattr(self, "_agent_capture", None)
         if _cap is not None:
             _cap.append(full_text)            # the agent reads what its command said (it was still spoken/shown)
         if len(text) > 300:
             self.logger.warning(f"[TTS GUARD] Long TTS message ({len(text)} chars) — trimming to sentence boundary.")
+            # speak the answer, not the report's headings ("## Definition & Overview")
+            text = "\n".join(ln for ln in text.splitlines() if not re.match(r"^\s{0,3}#{1,6}\s", ln)).strip() or text
             cut = text[:300]
             # Prefer the last sentence end within the cut; fall back to last space.
             sentence_ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", cut)]
@@ -612,9 +653,9 @@ class FlexieOrchestrator:
             pass
         if record_chat:
             self._record_text(full_text)
-        if not silent:
+        if not silent and not getattr(self, "voice_muted", False):
             # FIX 12: Non-blocking — dispatch to dedicated speech queue so TTS
-            # never blocks the action worker thread.
+            # never blocks the action worker thread. Muted: the SAY above is the reply (streamed in the popup).
             self._speech_queue.put(text)
 
     def speak_stream(self, stream_iter):
@@ -835,6 +876,13 @@ class FlexieOrchestrator:
             # browser; splitting it would send the second half to the slow multi-tab research path
             is_simple, parsed_steps = False, [cmd]
 
+        if is_simple:
+            from core.agent.gate import EXACT_CONFIDENCE, WHOLE_SENTENCE_INTENTS
+            _whole, _wconf = self.router.route(cmd.strip().lower())[:2]
+            if _whole in WHOLE_SENTENCE_INTENTS and _wconf >= EXACT_CONFIDENCE:
+                # "build a 3d house with stairs and a red roof" is one 3D request, not two commands
+                is_simple, parsed_steps = False, [cmd]
+
         if not is_subcommand and classification == ClassificationType.DETERMINISTIC and is_simple:
             # Fast-path: Check if all subcommands are already explicit Tier-1 commands
             all_high_confidence = True
@@ -923,6 +971,11 @@ class FlexieOrchestrator:
         c = cmd.strip().lower()
         c = re.sub(r"^(flexi|flexie|hey flexie|ok flexie)\b", "", c).strip()
         c = re.sub(r"^[,\.\!\?\s]+", "", c).strip()
+        if not c and not is_subcommand:
+            # just the name ("flexi"): an empty command used to reach the AI, which guessed "resume build"
+            if not silent:
+                self.speak("Yes?")
+            return True
 
         if getattr(self, "dictation_active", False) and not is_subcommand:
             if any(p in c for p in ("stop dictation", "end dictation", "exit dictation", "dictation off")):
@@ -974,6 +1027,17 @@ class FlexieOrchestrator:
         # Persistent structured memory — fire-and-forget background thread so
         # SQLite + vector writes never block the routing hot path (Fix #4).
         threading.Thread(target=self._async_memory_write, args=(c,), daemon=True).start()
+
+        # Project requests ("build an app like zomato with open code", "open the project", "how is opencode doing"):
+        # the LLM decides what is meant and names the project; keyword rules mixed these up.
+        if not is_subcommand and depth == 0:
+            try:
+                from core import project_router
+                if project_router.route(self, c):
+                    self._last_intent = "project"
+                    return True
+            except Exception as _e:  # noqa: BLE001 - never lose the command: fall back to normal routing
+                self.logger.warning("[PROJECT] router failed, using normal routing: %s", _e)
 
         intent, confidence, authoritative = self._resolve_route(c)
         params = {}
@@ -1093,6 +1157,8 @@ class FlexieOrchestrator:
         self.logger.info(f"[{task_type.name}] {cmd} (Intent: {intent})")
 
         self.logger.info(f"[ROUTING] Input: '{c}' | Intent: {intent} | Confidence: {confidence:.2f} | Silent: {silent}")
+        if not getattr(self, "_last_intent", ""):
+            self._last_intent = intent                       # the turn's first routed intent (for suggestions)
         self._last_intent = intent
 
         # 4b. PRE-EMPTIVE FEEDBACK: Speak immediately for long-running tools
@@ -1272,13 +1338,15 @@ class FlexieOrchestrator:
         threading.Thread(target=self._reminder_loop, daemon=True).start() # Voice reminders worker
         threading.Thread(target=self._intelligence_loop, daemon=True).start() # Proactive Suggestions
         threading.Thread(target=self._speech_worker_loop, daemon=True).start() # FIX 12: Async TTS
+        if str(getattr(Config, "ACTIVE_PROVIDER", "")).lower() == "ollama" or str(getattr(Config, "ENGINE", "")).lower() == "ollama":
+            self._start_ollama_async(quiet=True)                                  # Ollama chosen: make sure it is up
         try:
             if self.automation:
                 self.automation.start()
         except Exception as _e:
             logging.debug("[core/orchestrator.py:747] Swallowed exception: %s: %s", type(_e).__name__, _e)
         try:
-            from core import feature_registry as _features      # add-ons in core/features (alerts, chat bots, monitors)
+            from core import feature_registry as _features  # add-ons in core/features (alerts, chat bots, monitors)
             started = _features.start_all(self)
             if started:
                 self.logger.info("[FEATURES] started: %s", ", ".join(started))
@@ -1313,6 +1381,8 @@ class FlexieOrchestrator:
                     print("\r[Listener]: Listening...", end="", flush=True)
 
                 text = self.voice.listen()
+                if getattr(self, "_ptt_armed", False) and time.monotonic() > getattr(self, "_ptt_until", 0.0) and not text:
+                    self._ptt_used()                       # held, but nothing was said in time
                 if not text:
                     time.sleep(0.1)
                     continue
@@ -1353,17 +1423,21 @@ class FlexieOrchestrator:
                             final_cmd = follow
                 elif self.active:
                     final_cmd = text
+                    if getattr(self, "_ptt_armed", False):
+                        self._ptt_used()
                 else:
                     # Asleep and no wake word: say so (rarely) instead of silently dropping the
                     # command, which looked like "Flexie heard me but did nothing".
                     self.logger.info("[WAKE] Ignored (asleep, no wake word): %r", text)
                     now = time.monotonic()
-                    if len(text.split()) >= 2 and now - getattr(self, "_last_sleep_hint", -1e9) > 60:
+                    if (2 <= len(text.split()) <= 12 and now - getattr(self, "_last_sleep_hint", -1e9) > 60
+                            and self._sounds_like_command(text)):
                         self._last_sleep_hint = now
                         self.speak("I'm asleep. Say 'Flexie' first, then your command.")
 
                 if final_cmd:
                     print(f"[User]: \"{final_cmd}\"")
+                    self._drop_stale_speech()        # a new command: the old reply's leftover speech is out of date
                     # Clean feedback before putting in queue (Do not repeat raw command)
                     if not any(x in final_cmd for x in ["search", "what is", "who is", "tell me"]):
                          import random
@@ -1404,9 +1478,15 @@ class FlexieOrchestrator:
             self.last_command_name = cmd
             self.stop_event.clear()
             print(f"\n[Orchestrator]: Processing Command: \"{cmd}\"")
+            from core import ui_events
+            from core.queue_item import source_of
+            _user_turn = source_of(cmd) == "user"
+            if _user_turn:
+                ui_events.turn_start(self, cmd)               # popup / dashboard history and live steps
+            _turn_ok = False
             try:
-                from core.queue_item import source_of
                 result = self.handle_command(cmd) if source_of(cmd) == "user" else self.handle_command(cmd, source=source_of(cmd))
+                _turn_ok = result is not False and not (isinstance(result, str) and result in ("blocked", "failed"))
                 if source_of(cmd) == "user":
                     try:
                         from core.memory_extractor import on_turn as _memx_on_turn
@@ -1430,6 +1510,8 @@ class FlexieOrchestrator:
                 # that now belongs to the new worker's command.
                 if gen is None or gen == getattr(self, "_worker_gen", 0):
                     self.is_processing = False
+                if _user_turn:
+                    ui_events.turn_end(self, _turn_ok)
         finally:
             try:
                 self.cmd_queue.task_done()
@@ -1531,7 +1613,9 @@ class FlexieOrchestrator:
                 metrics = {
                     "cpu": cpu_val,
                     "ram": ram_val,
-                    "batt": batt
+                    "batt": batt,
+                    "uptime_s": int(time.time() - _BOOT_TIME),   # how long Flexie itself has been running
+                    "interval_s": 6,
                 }
                 try:                                   # disk + network for the dashboard (best effort)
                     import psutil
@@ -1624,6 +1708,77 @@ class FlexieOrchestrator:
             self.voice.stop()
         except Exception as e:  # noqa: BLE001
             self.logger.debug("[interrupt] voice.stop failed: %s", e)
+
+    def _start_ollama_async(self, quiet: bool = False) -> None:
+        """Ollama was chosen: start the local server in the background if it is installed but not running."""
+        def work():
+            try:
+                from core.inference.ollama_launcher import ensure_running
+                ok, msg = ensure_running()
+            except Exception as e:  # noqa: BLE001
+                ok, msg = False, f"Couldn't check Ollama: {type(e).__name__}"
+            self.logger.info("[OLLAMA] %s", msg)
+            if not quiet or not ok:
+                self.send_to_ui("SAY", ("✅ " if ok else "⚠ ") + msg)
+        threading.Thread(target=work, daemon=True, name="ollama-start").start()
+
+    def set_voice_muted(self, muted: bool, announce: bool = True, seconds: float | None = None) -> None:
+        """Flexie's own voice off/on. Off: nothing is spoken; every reply streams into the popup as text.
+
+        ``seconds``: a timed mute ("mute for 5 minutes"); the voice comes back on by itself and says so.
+        """
+        from core.voice_mute import MAX_MUTE_SECONDS
+        from utils.voice_parse import format_duration
+        muted = bool(muted)
+        old = getattr(self, "_unmute_timer", None)
+        if old is not None:
+            old.cancel()                              # a new choice always replaces a pending auto-unmute
+        self._unmute_timer, self.voice_muted_until = None, 0.0
+        if muted:
+            self._flush_speech()                      # stop anything already queued or playing
+        self.voice_muted = muted
+        try:
+            self.voice.muted = muted
+        except Exception:  # noqa: BLE001
+            pass
+        if muted and seconds:
+            seconds = max(1.0, min(float(seconds), MAX_MUTE_SECONDS))
+            self.voice_muted_until = time.time() + seconds
+            t = threading.Timer(seconds, lambda: self.set_voice_muted(False))
+            t.daemon = True
+            t.start()
+            self._unmute_timer = t
+        # Remember an open-ended mute across restarts (a timed one simply ends, so it is not saved).
+        want = "1" if muted and not seconds else ""
+        if os.environ.get("FLEXIE_VOICE_MUTED", "") != want:
+            try:
+                Config.set_many_keys({"FLEXIE_VOICE_MUTED": want})
+            except Exception as e:  # noqa: BLE001
+                self.logger.debug("could not save the mute setting: %s", e)
+        self.logger.info("[VOICE] %s", (f"muted for {format_duration(seconds)}" if muted and seconds else
+                                        "muted: replies go to the screen only" if muted else "voice back on"))
+        self.send_to_ui("VOICE_MUTED", (f"1:{int(self.voice_muted_until)}" if self.voice_muted_until else "1") if muted else "0")
+        if announce:
+            if muted and seconds:
+                self.speak(f"Voice off for {format_duration(seconds)}. I'll show my replies on screen until then.")
+            else:
+                self.speak("Voice off. I'll show my replies on screen." if muted else "Voice is back on.")
+
+    def _sounds_like_command(self, text: str) -> bool:
+        """Asleep-hint filter: room talk and TV ('i'll take the rest') stays silent; a clear command gets the hint."""
+        try:
+            intent, conf = self.router.route((text or "").strip().lower())[:2]
+        except Exception:  # noqa: BLE001
+            return False
+        return conf >= 0.85 and intent not in ("conversational", "chat", "unknown", "research", "search")
+
+    def _drop_stale_speech(self):
+        """A new user command arrived: stop and drop speech left over from the previous reply."""
+        voice = getattr(self, "voice", None)
+        if not self._speech_queue.empty() or getattr(voice, "is_speaking", False) \
+                or not getattr(getattr(voice, "speech_queue", None), "empty", lambda: True)():
+            self.logger.info("[TTS] new command - dropping leftover speech from the previous reply")
+            self._flush_speech()
 
     def _on_incoming(self, item) -> bool:
         """Hook called for every command put on cmd_queue. True = it was a stop request and is already handled."""
@@ -1762,6 +1917,8 @@ class FlexieOrchestrator:
                             C.set_active_provider(prov)
                             self.brain.reload_providers()
                             self.send_to_ui("SAY", f"✅ Active provider: {prov}")
+                            if prov == "ollama":
+                                self._start_ollama_async()
                         except Exception as e:
                             self.logger.error(f"SET_ACTIVE_PROVIDER error: {e}")
                     elif msg.startswith("mode:"): # UI / voice mode change
@@ -1863,6 +2020,30 @@ class FlexieOrchestrator:
                             pass
                         self._learning_sent_at = 0.0
                         self._push_learning()
+                    elif msg in ("PTT:start", "PTT:stop"):
+                        self._push_to_talk(msg.endswith("start"))
+                    elif msg.startswith("CHAT_FILE:"):
+                        try:
+                            from core import ui_actions as _ua
+                            _ua.run_chat_file(self, json.loads(msg.split(":", 1)[1]))
+                        except (ValueError, TypeError, AttributeError) as e:
+                            self.logger.warning("Bad CHAT_FILE message: %s", e)
+                    elif msg.startswith(("FILE_ACT:", "SNIP_ASK:")):
+                        try:
+                            from core import ui_actions as _ua
+                            data = json.loads(msg.split(":", 1)[1])
+                            if msg.startswith("FILE_ACT:"):
+                                _ua.run_file_action(self, str(data.get("path", "")), str(data.get("action", "")),
+                                                    str(data.get("query", "")))
+                            else:
+                                _ua.run_snip_question(self, str(data.get("path", "")), str(data.get("question", "")))
+                        except (ValueError, TypeError) as e:
+                            self.logger.warning("Bad %s message: %s", msg.split(":", 1)[0], e)
+                    elif msg.startswith("CTX_FORGET:"):
+                        from core import ui_actions as _ua
+                        _ua.forget_context(self, msg.split(":", 1)[1])
+                        self._ctx_sent_at = 0.0
+                        self._push_context()
                     elif msg == "GET_CONTEXT":
                         self._ctx_sent_at = 0.0
                         self._push_context()
@@ -1881,6 +2062,8 @@ class FlexieOrchestrator:
                             changed, problems = _apply_settings(_payload)
                             if changed:
                                 self.brain.reload_providers()           # keys, models, routing: live, no restart
+                                if str(getattr(Config, "ACTIVE_PROVIDER", "")).lower() == "ollama":
+                                    self._start_ollama_async()
                                 from core.settings_service import ORB_STYLES, orb_style
                                 if isinstance(_payload, dict) and _payload.get("orb_style") in ORB_STYLES:
                                     self.send_to_ui("ORB_STYLE", orb_style())   # the floating orb swaps style in place
@@ -1897,6 +2080,50 @@ class FlexieOrchestrator:
                             except Exception as e:  # noqa: BLE001
                                 self.send_to_ui("OLLAMA_STATUS", json.dumps({"ok": False, "models": [], "error": type(e).__name__}))
                         threading.Thread(target=_check, daemon=True, name="ollama-check").start()
+                    elif msg.startswith("PROVIDER_TEST:"):
+                        # Dashboard "Test connection" on one AI provider: a tiny real request, timed, no fallback
+                        def _ptest(pid=msg.split(":", 1)[1].strip()[:30]):
+                            try:
+                                from core.settings_service import test_provider
+                                self.send_to_ui("PROVIDER_TEST", json.dumps(test_provider(self.brain, pid)))
+                            except Exception as e:  # noqa: BLE001
+                                self.send_to_ui("PROVIDER_TEST", json.dumps({"id": pid, "ok": False, "status": "failed", "error": type(e).__name__}))
+                        threading.Thread(target=_ptest, daemon=True, name="provider-test").start()
+                    elif msg.startswith("VOICE_MUTE:"):          # popup / dashboard: VOICE_MUTE:1, :0, :toggle, :1:300
+                        parts = msg.split(":")[1:]
+                        arg = parts[0].strip().lower()
+                        want = (not self.voice_muted) if arg == "toggle" else arg in ("1", "on", "true")
+                        try:
+                            secs = float(parts[1]) if want and len(parts) > 1 and parts[1].strip() else None
+                        except ValueError:
+                            secs = None
+                        self.set_voice_muted(want, seconds=secs)
+                    elif msg.startswith("DASH_ACT:"):           # dashboard page actions (memory, routines)
+                        try:
+                            from core import dashboard_data as _dd
+                            act = json.loads(msg.split(":", 1)[1])
+                            kind = str(act.get("act", ""))
+                            if kind == "memory_edit":
+                                ok, note = _dd.memory_edit(self, str(act.get("key", "")), str(act.get("value", "")))
+                            elif kind == "memory_delete":
+                                ok, note = _dd.memory_delete(self, str(act.get("key", "")))
+                            elif kind == "routine_save":
+                                ok, note = _dd.routine_save(self, str(act.get("name", "")), list(act.get("steps") or []))
+                            elif kind == "routine_delete":
+                                ok, note = _dd.routine_delete(self, str(act.get("name", "")))
+                            elif kind in ("job_resume", "job_fix", "agent_continue"):
+                                ok, note = getattr(_dd, kind)(self, str(act.get("id", "")))
+                            elif kind == "routine_run":
+                                self.cmd_queue.put(f"run routine {str(act.get('name', ''))[:40]}")
+                                ok, note = True, "Running it."
+                            else:
+                                ok, note = False, "Unknown action."
+                        except Exception as e:  # noqa: BLE001
+                            ok, note, kind = False, f"Failed: {type(e).__name__}", "?"
+                        self.send_to_ui("DASH_ACT_RESULT", json.dumps({"act": kind, "ok": ok, "note": note}))
+                    elif msg == "GET_VOICE_MUTE":
+                        until = int(getattr(self, "voice_muted_until", 0) or 0)
+                        self.send_to_ui("VOICE_MUTED", (f"1:{until}" if until else "1") if self.voice_muted else "0")
                     elif msg == "GET_FEATURES":
                         try:
                             from core.capability_answers import features_payload
@@ -1905,6 +2132,7 @@ class FlexieOrchestrator:
                             self.logger.error("GET_FEATURES failed: %s", type(e).__name__)
                     else:
                         # New UI sends direct commands like "volume 50" or "mode hacker"
+                        self._drop_stale_speech()    # typed command: stop reading out the previous reply
                         self.cmd_queue.put(msg)
             except Exception as e:
                 logging.debug("[core/orchestrator.py:1015] Swallowed exception: %s: %s", type(e).__name__, e)
@@ -1959,13 +2187,20 @@ class FlexieOrchestrator:
 
             # 2. Weather & News (via Brain/Search) — suppressed in focus mode
             if is_online() and self.current_mode != "focus":
-                # Use a timeout or short prompt for speed
-                weather = self.brain.ask("Brief weather update for current location (10 words max).")
-                news = self.brain.ask("Top Indian news headline today (10 words max).")
-                if "error" not in weather.lower():
-                    brief.append(f"Weather: {weather}")
-                if "error" not in news.lower():
-                    brief.append(f"Top News: {news}")
+                # Real data from Flexie's weather and news features. (This used to ask the language model to
+                # "guess" the weather; when the model was busy the sentence was sent to eight search engines.)
+                try:
+                    weather = self.weather.get_current(getattr(Config, "DEFAULT_CITY", "") or "")
+                    if weather and "error" not in weather.lower() and "couldn't" not in weather.lower():
+                        brief.append(f"Weather: {weather}")
+                except Exception as _e:  # noqa: BLE001
+                    logging.debug("briefing weather: %s", _e)
+                try:
+                    news = self.news.get_headlines(limit=1)
+                    if news and "error" not in news.lower() and "couldn't" not in news.lower():
+                        brief.append(f"Top News: {news}")
+                except Exception as _e:  # noqa: BLE001
+                    logging.debug("briefing news: %s", _e)
 
                 # 3. Emails
                 try:

@@ -19,10 +19,10 @@ import shutil
 import socket
 import sys
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as _FutTimeout
 from dataclasses import asdict, dataclass
-from typing import Callable
 
 from utils.paths import PROJECT_ROOT, data_dir
 

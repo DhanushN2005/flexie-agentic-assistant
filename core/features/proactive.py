@@ -280,7 +280,7 @@ class ProactiveAlerts:
                 logger.debug("proactive tick failed: %s", e)
             self._stop.wait(FLUSH_SECONDS)
 
-    def start(self) -> "ProactiveAlerts":
+    def start(self) -> ProactiveAlerts:
         if self._thread is None or not self._thread.is_alive():
             self._stop.clear()
             self._thread = threading.Thread(target=self._loop, daemon=True, name="flexie-proactive")

@@ -59,6 +59,7 @@ def test_fallback_chain_ollama_then_ddg(monkeypatch):
     monkeypatch.setattr("core.brain.is_online", lambda: True)
     monkeypatch.setattr("utils.config.Config.ACTIVE_PROVIDER", "auto", raising=False)
     monkeypatch.setattr(Brain, "_ollama_reasoning", lambda self, *a, **k: None)
+    monkeypatch.setattr(Brain, "_ask_local_engine", lambda self, *a, **k: None)   # never the user's real Ollama
     monkeypatch.setattr(Brain, "_ask_ollama", lambda self, p: "ollama-answer")
     monkeypatch.setattr(Brain, "_ddg_search", lambda self, p: (_ for _ in ()).throw(AssertionError("should not reach DDG")))
     assert b.ask("hello world") == "ollama-answer"
@@ -69,6 +70,7 @@ def test_fallback_chain_reaches_ddg(monkeypatch):
     monkeypatch.setattr("core.brain.is_online", lambda: True)
     monkeypatch.setattr("utils.config.Config.ACTIVE_PROVIDER", "auto", raising=False)
     monkeypatch.setattr(Brain, "_ollama_reasoning", lambda self, *a, **k: None)
+    monkeypatch.setattr(Brain, "_ask_local_engine", lambda self, *a, **k: None)   # never the user's real Ollama
     monkeypatch.setattr(Brain, "_ask_ollama", lambda self, p: None)
     monkeypatch.setattr(Brain, "_ddg_search", lambda self, p: "ddg-fallback")
     assert b.ask("hello world") == "ddg-fallback"

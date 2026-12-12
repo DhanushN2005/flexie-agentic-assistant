@@ -149,6 +149,15 @@ def apply(payload: dict) -> tuple[int, list[str]]:
             else:
                 updates[meta["env"]] = value.strip()
 
+    remove = payload.get("remove") or []                    # ["groq", ...]: forget that provider's saved key
+    if isinstance(remove, list):
+        for pid in remove:
+            meta = SUPPORTED_PROVIDERS.get(str(pid).lower())
+            if meta is None:
+                problems.append(f"unknown provider: {str(pid)[:30]}")
+            elif os.getenv(meta["env"], ""):
+                updates[meta["env"]] = ""
+
     models = payload.get("models") or {}
     if isinstance(models, dict):
         for pid, value in models.items():
@@ -252,13 +261,22 @@ def check_ollama(url: str | None = None, timeout: float = 4.0) -> dict:
     if not _local_host(urlparse(base).hostname or ""):
         out["error"] = "For safety I only check Ollama on this computer or your home network."
         return out
+    try:                                      # this computer's Ollama is installed but stopped: start it first
+        from core.inference.ollama_launcher import _is_local, ensure_running
+        if _is_local(base):
+            started, note = ensure_running(base)
+            if not started:
+                out["note"] = note
+    except Exception:  # noqa: BLE001
+        pass
     try:
         import requests
         r = requests.get(base + "/api/tags", timeout=timeout)
         r.raise_for_status()
         models = r.json().get("models", [])
     except Exception as e:  # noqa: BLE001
-        out["error"] = f"Ollama didn't answer at {base} ({type(e).__name__}). Is it running? Start it with: ollama serve"
+        out["error"] = (f"Ollama didn't answer at {base} ({type(e).__name__}). "
+                        + (out.get("note") or "Is it running? Start it with: ollama serve"))
         return out
     out["ok"] = True
     out["models"] = [{"name": str(m.get("name", "")), "size_gb": round(float(m.get("size", 0)) / 1e9, 1)}
@@ -266,4 +284,43 @@ def check_ollama(url: str | None = None, timeout: float = 4.0) -> dict:
     if out["models"] and Config.OLLAMA_MODEL not in [m["name"] for m in out["models"]]:
         out["error"] = (f"The model set now ({Config.OLLAMA_MODEL}) isn't installed; pick one of the installed "
                         "models below.")
+    return out
+
+
+
+# --------------------------------------------------------------------------------------- AI provider test
+def test_provider(brain, pid: str, timeout_note: float = 20.0) -> dict:
+    """One tiny real request to ONE provider (no fallback), timed. {"id", "ok", "ms", "model", "error", "status"}.
+    status: connected | not_configured | failed. The key itself is never returned or logged."""
+    import time as _time
+
+    pid = str(pid or "").lower().strip()
+    out = {"id": pid, "ok": False, "ms": None, "model": "", "error": "", "status": "failed"}
+    meta = SUPPORTED_PROVIDERS.get(pid)
+    if meta is None:
+        out["error"] = "unknown provider"
+        return out
+    out["model"] = Config.get_model(pid) or ""
+    if not os.getenv(meta["env"], ""):
+        out.update(status="not_configured", error="No API key saved.")
+        return out
+    pm = getattr(brain, "provider_manager", None)
+    prov = pm._by_name(pid) if pm is not None and hasattr(pm, "_by_name") else None
+    if prov is None:
+        out["error"] = "Flexie has no client for this provider yet. Save the key, then test again."
+        return out
+    t0 = _time.monotonic()
+    try:
+        reply = pm._call_provider(prov, "Reply with the single word: OK", None, None, max_tokens=256)
+    except Exception as e:  # noqa: BLE001
+        from core.security.credential_stripper import strip as _strip
+        out["ms"] = round((_time.monotonic() - t0) * 1000)
+        msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+        out["error"] = _strip(msg)[:180]
+        return out
+    out["ms"] = round((_time.monotonic() - t0) * 1000)
+    if reply and str(reply).strip():
+        out.update(ok=True, status="connected")
+    else:
+        out["error"] = "The provider answered with nothing."
     return out

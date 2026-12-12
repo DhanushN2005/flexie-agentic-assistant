@@ -29,9 +29,9 @@ import re
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
-from typing import Callable, Optional
 
 logger = logging.getLogger("Flexie.Scheduler")
 
@@ -380,9 +380,9 @@ class ScheduledTask:
     prompt: str
     kind: str                            # cron | interval | once
     spec: str                            # "0 8 * * *" | "1800" | "2026-12-09T18:00"
-    next_run: Optional[float] = None     # epoch seconds; None = finished / never
+    next_run: float | None = None     # epoch seconds; None = finished / never
     enabled: bool = True
-    last_run: Optional[float] = None
+    last_run: float | None = None
     last_result: str = ""
     created: float = field(default_factory=time.time)
 
@@ -390,12 +390,12 @@ class ScheduledTask:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "ScheduledTask":
+    def from_dict(cls, d: dict) -> ScheduledTask:
         known = {k: d[k] for k in cls.__dataclass_fields__ if k in d}
         return cls(**known)
 
 
-def compute_next(kind: str, spec: str, after: float) -> Optional[float]:
+def compute_next(kind: str, spec: str, after: float) -> float | None:
     """Next run strictly after ``after`` (epoch). None for a once-task whose time has passed."""
     if kind == "interval":
         return after + max(MIN_INTERVAL, int(float(spec)))
@@ -629,7 +629,7 @@ class Scheduler:
             self._wake.wait(timeout=max(0.5, self.seconds_until_next()))
             self._wake.clear()
 
-    def start(self, submit_fn: Callable[[str], None]) -> "Scheduler":
+    def start(self, submit_fn: Callable[[str], None]) -> Scheduler:
         """Begin the background thread. ``submit_fn(prompt)`` queues a command (e.g. ``orch.cmd_queue.put``)."""
         self._submit = submit_fn
         if self._thread is not None and self._thread.is_alive():

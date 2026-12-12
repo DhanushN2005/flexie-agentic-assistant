@@ -48,6 +48,8 @@ def handle_play_youtube(orch, c):
                 result = orch.yt.play_video(clean_c)
                 if result:
                     orch.speak(result)
+                from core import ui_events
+                ui_events.media(orch, clean_c, "playing")
                 if hasattr(orch, "voice") and orch.voice:
                     orch.voice.suppress_asr = True
             except Exception as e:
@@ -99,6 +101,10 @@ def handle_youtube(orch, c):
             if act == "pause" and hasattr(orch, "voice") and orch.voice:
                 orch.voice.suppress_asr = False
             orch.speak(orch.yt.control_player(act))
+            if act in ("pause", "resume", "play", "close", "stop"):
+                from core import ui_events
+                ui_events.media(orch, getattr(orch.ctx, "last_query", "") or "",
+                                {"pause": "paused", "close": "stopped", "stop": "stopped"}.get(act, "playing"))
             return True
 
     # "close the song" / "end the music" means stop playback, not close the tab
@@ -118,6 +124,8 @@ def handle_youtube(orch, c):
     if _wm("close", c) and re.search(r"\b(?:youtube|yt|u tube|you tube|tab|video)\b", c):
         if orch.yt.is_session_active():
             orch.speak(orch.yt.control_player("close"))
+            from core import ui_events
+            ui_events.media(orch, "", "stopped")
         else:
             orch.speak("There is no YouTube tab open that I started.")
         return True
@@ -129,6 +137,8 @@ def handle_youtube(orch, c):
                 orch.voice.suppress_asr = False
             resume = any(_wm(x, c) for x in ["resume", "continue"])
             orch.speak(orch.yt.control_player("resume" if resume else "pause"))
+            from core import ui_events
+            ui_events.media(orch, getattr(orch.ctx, "last_query", "") or "", "playing" if resume else "paused")
         else:
             from engines.system import SystemCtrl
             SystemCtrl.media("play")                      # nothing of ours is playing: the Windows play/pause key reaches any player

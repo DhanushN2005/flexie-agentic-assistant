@@ -173,7 +173,7 @@ NOW = datetime(2025, 3, 10, 14, 0, 0)
     ("at 5:30 pm", datetime(2025, 3, 10, 17, 30)),
     ("at 17:30", datetime(2025, 3, 10, 17, 30)),
     ("7 am", datetime(2025, 3, 11, 7, 0)),            # already past -> tomorrow
-    ("at 7", datetime(2025, 3, 11, 7, 0)),
+    ("at 7", datetime(2025, 3, 10, 19, 0)),            # no am/pm at 2 pm: the next 7 o'clock, i.e. 7 pm today
     ("tomorrow at 9", datetime(2025, 3, 11, 9, 0)),
     ("noon", datetime(2025, 3, 11, 12, 0)),            # 12:00 already past at 14:00
     ("midnight", datetime(2025, 3, 11, 0, 0)),

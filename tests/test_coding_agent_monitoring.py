@@ -274,9 +274,12 @@ def test_run_streaming_cancel_stops_it():
 
 def test_run_streaming_reports_silence_once_per_quiet_period():
     code = "import time\nprint('a',flush=True)\ntime.sleep(1.2)\nprint('b',flush=True)\n"
-    stalls = []
+    events = []                       # interpreter start-up on a busy PC can itself be a quiet period: count after 'a'
     ca.run_streaming([PY, "-c", code], cwd=os.getcwd(), timeout=20, env=None, cancel=threading.Event(),
-                     on_line=lambda ln: None, stall_s=0.4, on_stall=stalls.append)
+                     on_line=lambda ln: events.append(("line", ln)), stall_s=0.4,
+                     on_stall=lambda s: events.append(("stall", s)))
+    first = next(i for i, e in enumerate(events) if e[0] == "line")
+    stalls = [e[1] for e in events[first:] if e[0] == "stall"]
     assert len(stalls) == 1 and stalls[0] >= 0.4
 
 

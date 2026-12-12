@@ -45,7 +45,7 @@ def clinc(rows: list[dict]) -> None:
     t = pq.read_table(ROOT / ".tmp_audit" / "ext_clinc" / "train.parquet")
     names = json.loads(t.schema.metadata[b"huggingface"])["info"]["features"]["intent"]["names"]
     by: dict[str, list[str]] = {}
-    for text, i in zip(t.column("text").to_pylist(), t.column("intent").to_pylist()):
+    for text, i in zip(t.column("text").to_pylist(), t.column("intent").to_pylist(), strict=False):
         by.setdefault(names[i], []).append(text.strip())
     for name, flex in CLINC_TO_FLEXIE.items():
         texts = [x for x in dict.fromkeys(by.get(name, [])) if english(x)]
@@ -62,7 +62,7 @@ def clinc(rows: list[dict]) -> None:
 def deepset(rows: list[dict]) -> None:
     t = pq.read_table(ROOT / ".tmp_audit" / "ext_deepset" / "train.parquet")
     n = 0
-    for text, label in zip(t.column("text").to_pylist(), t.column("label").to_pylist()):
+    for text, label in zip(t.column("text").to_pylist(), t.column("label").to_pylist(), strict=False):
         text = text.strip()
         if not english(text):
             continue

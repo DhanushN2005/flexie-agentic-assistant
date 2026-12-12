@@ -102,7 +102,7 @@ def test_close_the_song_pauses_and_full_screen_is_a_player_control(phrase, actio
 def test_a_lone_yes_or_okay_is_never_searched(word):
     from core.handlers.dispatcher import handle_conversational
 
-    class O:
+    class FakeOrch:
         def __init__(self):
             self.spoken, self.ctx = [], type("C", (), {"last_spoken": ""})()
             self.brain = type("B", (), {"ask": lambda *a, **k: (_ for _ in ()).throw(AssertionError("model/search must not be called"))})()
@@ -110,21 +110,21 @@ def test_a_lone_yes_or_okay_is_never_searched(word):
         def speak(self, t, **k):
             self.spoken.append(t)
 
-    o = O()
+    o = FakeOrch()
     assert handle_conversational(o, word) is True and len(o.spoken) == 1 and "web search" not in o.spoken[0].lower()
 
 
 def test_a_lone_yes_after_an_expired_question_says_so():
     from core.handlers.dispatcher import handle_conversational
 
-    class O:
+    class FakeOrch:
         spoken = []
         ctx = type("C", (), {"last_spoken": "Do you want to cancel the ongoing project build?"})()
 
         def speak(self, t, **k):
             self.spoken.append(t)
 
-    o = O()
+    o = FakeOrch()
     handle_conversational(o, "yes")
     assert "expired" in o.spoken[0]
 
@@ -242,6 +242,7 @@ def test_approval_card_closes_when_voice_resolves_it():
     pytest = __import__("pytest")
     pytest.importorskip("PyQt6")
     from PyQt6.QtWidgets import QApplication
+
     from interface import ui
     app = QApplication.instance() or QApplication([])
     sent = []
@@ -268,8 +269,8 @@ def test_vision_mode_says_it_was_removed():
     from core.handlers.vision_mode import handle_vision_mode
     said = []
 
-    class O:
+    class FakeOrch:
         def speak(self, t, **k):
             said.append(t)
-    assert handle_vision_mode(O(), "open vision mode") is True
+    assert handle_vision_mode(FakeOrch(), "open vision mode") is True
     assert "removed" in said[0] and "check my screen" in said[0]

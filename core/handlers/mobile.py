@@ -65,7 +65,7 @@ def _gateway_command() -> list[str]:
     return [gateway_python(), "-m", "interface.mobile_gateway", "serve", "--lan", "--port", str(GATEWAY_PORT)]
 
 
-def ensure_gateway(wait: float = 10.0) -> bool:
+def ensure_gateway(wait: float = 40.0) -> bool:
     """Start the gateway once (reusing a running one). True when its port answers within ``wait`` seconds."""
     global _proc, _cleanup_registered
     with _lock:

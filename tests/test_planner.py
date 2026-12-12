@@ -218,3 +218,32 @@ class TestJobManagerPhaseExecution:
         assert os.path.exists(os.path.join(ws, "app.py"))
 
         mgr.shutdown()
+
+
+def test_templates_do_not_override_a_real_request_when_a_model_can_plan():
+    """'... flask notes api ... with a simple html page' used to be built as the generic flask_api template."""
+    import json as _json
+
+    from core.jobs import planner
+
+    spec = {"title": "Flask Notes API", "stack": "python-flask", "summary": "Notes: add, list, delete, plus an HTML page.",
+            "run_command": "python app.py", "test_command": "pytest", "dependencies": ["flask>=3.0.0", "pytest>=7.0.0"],
+            "files": [{"name": n, "purpose": "Implements the notes feature described in the summary in full detail here"}
+                      for n in ("app.py", "requirements.txt", "templates/index.html", "static/style.css", "static/app.js",
+                                "test_app.py")],
+            "acceptance_criteria": ["GET / returns 200", "POST /api/notes adds", "GET /api/notes lists",
+                                    "DELETE /api/notes/<id> deletes", "pytest passes"]}
+
+    class Brain:
+        calls = 0
+
+        def ask(self, *a, **k):
+            Brain.calls += 1
+            return _json.dumps(spec)
+
+    req = "build a small flask notes api with add, list and delete endpoints and a simple html page"
+    got = planner.generate_project_spec(req, brain=Brain())
+    assert Brain.calls >= 1 and got.template_used != "flask_api" and "Notes" in got.title
+    # no model: the template is still the offline fallback; and a user who asks for a starter gets it
+    assert planner.generate_project_spec(req, brain=None).template_used in ("flask_api", "builtin_fallback")
+    assert planner.generate_project_spec("give me a flask starter template", brain=Brain()).template_used == "flask_api"

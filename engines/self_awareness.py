@@ -27,7 +27,7 @@ CAPABILITY_GROUPS = [
     ("Vision & Screen",
      "take screenshots, analyze or describe your screen when a vision model is available (otherwise "
      "I read the text on it with OCR), debug an error visible on screen, capture photos from your "
-     "webcam, and download images from a web search or a page. The old 3D vision-mode orb has been removed."),
+     "webcam, and download images from a web search or a page."),
     ("Voice & Speech",
      "listen via mic and reply by voice, keep listening for commands while music plays, approve or cancel by "
      "voice, offline speech recognition with faster-whisper, adjust speech rate/language, and run "

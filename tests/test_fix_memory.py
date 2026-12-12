@@ -1049,6 +1049,7 @@ def test_mm16_collection_name_includes_embedding_model(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "chromadb.utils", fake_utils)
     monkeypatch.setitem(sys.modules, "chromadb.utils.embedding_functions", fake_ef)
     monkeypatch.setattr(VectorStore, "_ollama_available", lambda self: True)
+    monkeypatch.setattr(VectorStore, "_ollama_has_model", staticmethod(lambda name: True))   # never the real Ollama
     _ = VectorStore(str(tmp_path / "c")).collection_name          # (init is background; reading waits) Ollama -> tagged name
     assert created["name"] == "flexie_episodes_nomic-embed-text"
     monkeypatch.setattr(VectorStore, "_ollama_available", lambda self: False)
@@ -1110,3 +1111,25 @@ def test_engine_semantics_preserved(tmp_path, monkeypatch):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert fast_connect(str(tmp_path / "eng.db")).execute("SELECT COUNT(*) FROM chat_history").fetchone()[0] == 200
+
+
+def test_ollama_embeddings_only_when_the_model_is_installed(tmp_path, monkeypatch):
+    """No embedding model in Ollama: never ask for one (that would download it); Chroma's default is used."""
+    import sys
+    import types
+    made = []
+    fake_chroma = types.ModuleType("chromadb")
+    fake_chroma.PersistentClient = lambda path: type("C", (), {"get_or_create_collection": lambda self, name, embedding_function=None: object()})()
+    fake_ef = types.ModuleType("chromadb.utils.embedding_functions")
+    fake_ef.OllamaEmbeddingFunction = lambda **k: made.append(k) or object()
+    fake_utils = types.ModuleType("chromadb.utils")
+    fake_utils.embedding_functions = fake_ef
+    monkeypatch.setitem(sys.modules, "chromadb", fake_chroma)
+    monkeypatch.setitem(sys.modules, "chromadb.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "chromadb.utils.embedding_functions", fake_ef)
+    monkeypatch.setattr(VectorStore, "_ollama_available", lambda self: True)
+    monkeypatch.setattr(VectorStore, "_ollama_has_model", staticmethod(lambda name: False))
+    assert VectorStore(str(tmp_path / "a")).collection_name == "flexie_episodes" and made == []
+    monkeypatch.setattr(VectorStore, "_ollama_has_model", staticmethod(lambda name: True))
+    _ = VectorStore(str(tmp_path / "b")).collection_name   # init runs in the background; reading waits
+    assert made and "url" in made[0]                     # chromadb 1.x keyword, not the old api_endpoint

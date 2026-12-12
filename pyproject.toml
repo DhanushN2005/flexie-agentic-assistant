@@ -85,3 +85,6 @@ ignore = ["E501", "E731", "B008", "B904"]
 "interface/ui.py" = ["E402"]
 "interface/api_server.py" = ["E402"]
 "tests/test_app_op_voice.py" = ["E402"]
+# evals/live_compete.py and tests/test_full_scope_eval.py put the project root on sys.path before importing it
+"evals/live_compete.py" = ["E402"]
+"tests/test_full_scope_eval.py" = ["E402"]

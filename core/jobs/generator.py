@@ -375,8 +375,13 @@ def strip_fences_and_prose(filename: str, raw: str) -> str:
     if ext in _MARKDOWN_EXTS:
         if lines:
             m = _FENCE_LINE.match(lines[0])
-            if m and m.group(1).lower() in ("markdown", "md") and _FENCE_LINE.match(lines[-1]) and len(lines) > 1:
-                return "\n".join(lines[1:-1]).strip()
+            if m and _FENCE_LINE.match(lines[-1]) and len(lines) > 1:
+                plain = ext in (".txt", ".rst") or os.path.basename(filename).lower().startswith("requirements")
+                inner_fences = any(_FENCE_LINE.match(ln) for ln in lines[1:-1])
+                # ```markdown around a .md file, or any single fence around a .txt (requirements.txt came back
+                # as ```txt ... ``` and pip rejected it, so the app never got Flask)
+                if m.group(1).lower() in ("markdown", "md") or (plain and not inner_fences):
+                    return "\n".join(lines[1:-1]).strip()
         return text
 
     inner = _unwrap_outer_fence(lines)
@@ -542,6 +547,15 @@ def neutralize_secrets(content: str, workspace_path: str, filename: str) -> tupl
 
 
 # --------------------------------------------------------------- generator
+def _ask_code(brain, prompt, **kwargs):
+    """brain.ask for code: never a web-search summary when every model is busy (that is not a file).
+    Brains without the option (test fakes) are called as before."""
+    try:
+        return brain.ask(prompt, allow_search=False, **kwargs)
+    except TypeError:
+        return brain.ask(prompt, **kwargs)
+
+
 class CodeGenerator:
     """Manages file-by-file code generation with token budgets and safety validation."""
 
@@ -554,7 +568,10 @@ class CodeGenerator:
         # 8192 keeps a full 300-line file without truncation; Config.CODE_MAX_TOKENS overrides
         self.max_tokens_per_call = max_tokens_per_call or getattr(Config, "CODE_MAX_TOKENS", 8192)
         # pauses between retries when the model returns a failure message (rate limit / outage)
-        self.retry_pauses: tuple[float, ...] = tuple(getattr(Config, "JOB_LLM_RETRY_PAUSES", (3.0, 8.0)))
+        # Free-tier limits (Groq) reset per MINUTE: the waits add up to just over one, so a rate-limited file gets
+        # a fresh window instead of three tries inside the same blocked minute.
+        self.retry_pauses: tuple[float, ...] = tuple(getattr(Config, "JOB_LLM_RETRY_PAUSES", (5.0, 20.0, 45.0)))
+        self.busy_retry_wait: float = float(getattr(Config, "JOB_BUSY_RETRY_WAIT", 60.0))   # one more try per busy file
 
     def _enhance_intent(self, brain: Any, file_spec: ProjectFileSpec, spec: ProjectSpec, job: BuildJob) -> str:
         """Expand the short file purpose into a detailed implementation plan before coding."""
@@ -573,7 +590,7 @@ If this is a frontend file, how should the UI/UX look and feel?
 If this is a backend file, what is the exact data flow and schema?
 DO NOT write code. Output only the plain text plan (max 200 words)."""
         try:
-            plan = brain.ask(
+            plan = _ask_code(brain,
                 prompt,
                 system_override="You are a senior technical lead planning file implementations.",
                 use_rag=False,
@@ -698,6 +715,9 @@ DO NOT write code. Output only the plain text plan (max 200 words)."""
                 "- Use vanilla JS (no CDN imports) unless the spec explicitly lists a library as a dependency.\n"
                 "- Handle edge cases: empty state, invalid inputs, boundary conditions.\n"
                 "- Manage all DOM updates efficiently and handle all user interactions (clicks, keyboard).\n"
+                "- Delegated click handlers must use event.target.closest('selector'), never event.target.matches():\n"
+                "  a click on an icon/span inside a button has the icon as its target, so matches() silently ignores it.\n"
+                "- Every fetch() must check response.ok and show a visible error message when it fails.\n"
                 "- If it's a calendar: implement full month/year navigation, day rendering, holiday/event display.\n"
             )
         elif ext in (".jsx", ".tsx"):
@@ -777,7 +797,7 @@ Write the complete, production-ready source code for {file_spec.name} now:"""
         # file with a clear reason instead of writing prose into it and calling it a success.
         for attempt, pause in enumerate(self.retry_pauses + (None,)):
             try:
-                raw_code = brain.ask(
+                raw_code = _ask_code(brain,
                     prompt,
                     system_override=system_prompt,
                     use_rag=False,
@@ -785,12 +805,12 @@ Write the complete, production-ready source code for {file_spec.name} now:"""
                 )
                 if not isinstance(raw_code, str):
                     raw_code = "" if raw_code is None else str(raw_code)
-                job.tokens_used += len(prompt + raw_code) // 4
             except Exception as e:
                 msg = f"LLM code generation failed for {file_spec.name}: {e}"
                 logger.error("Job %s: %s", job.id, msg)
                 return False, msg
             if not is_failure_text(raw_code):
+                job.tokens_used += len(prompt + raw_code) // 4      # only calls that produced code use the budget
                 break
             logger.warning("Job %s: model unavailable for %s (attempt %d)", job.id, file_spec.name, attempt + 1)
             if pause is None:
@@ -821,7 +841,7 @@ BROKEN CODE:
 
 Return ONLY the complete, corrected source code inside a single code fence. Fix ALL syntax errors. Do not truncate or add stubs."""
             try:
-                repair_raw = brain.ask(
+                repair_raw = _ask_code(brain,
                     repair_prompt,
                     system_override="You are an automated code repair assistant. Output ONLY complete, corrected, working source code in a code fence.",
                     use_rag=False,
@@ -900,6 +920,35 @@ Return ONLY the complete, corrected source code inside a single code fence. Fix 
                 if (err_msg or "").startswith(("Token budget exceeded", "File count limit reached")):
                     capacity_failed.append(file_spec.name)
                 logger.warning("Job %s: failed to generate %s — %s", job.id, file_spec.name, err_msg)
+
+        # Files the models were too busy to write (free-tier per-minute limits): wait for a fresh window and try
+        # each once more. A build must never finish "done" with a planned file missing (seen: test_app.py).
+        busy = [f for f in spec.files if f.name in failed_files and f.name not in capacity_failed]
+        if busy and self.busy_retry_wait > 0:
+            from core.jobs.process import job_cancelled
+            logger.info("Job %s: %d file(s) hit busy models; retrying after %.0fs", job.id, len(busy), self.busy_retry_wait)
+            waited = 0.0
+            while waited < self.busy_retry_wait and not job_cancelled():
+                time.sleep(1.0)
+                waited += 1.0
+            for file_spec in busy:
+                if job_cancelled():
+                    break
+                success, err_msg = self.generate_single_file(job, file_spec, brain, spec)
+                if success:
+                    generated_count += 1
+                    failed_files.remove(file_spec.name)
+                else:
+                    last_error = err_msg or last_error
+        still_busy = [f.name for f in busy if f.name in failed_files]
+        if still_busy and not capacity_failed:
+            msg = (f"{len(still_busy)} planned file(s) could not be written because the AI models were busy "
+                   f"({', '.join(still_busy)}). Say 'resume build' in a minute to finish them.")
+            job.error = msg
+            if phase:
+                phase.error = msg
+                phase.output = f"Generated {generated_count} source files; {len(failed_files)} missing."
+            return False
 
         if phase:
             if failed_files:

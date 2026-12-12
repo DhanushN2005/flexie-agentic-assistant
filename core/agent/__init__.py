@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 
-from core.agent.gate import agent_mode, should_use_agent
+from core.agent.gate import EXACT_CONFIDENCE, agent_mode, should_use_agent
 from core.agent.loop import PENDING_TTL_SECONDS, AgentResult, run
 
 logger = logging.getLogger("Flexie.Agent")
@@ -70,8 +70,16 @@ def maybe_handle(orch, cmd: str, c: str, intent: str, confidence: float, is_subc
     handled = _translator_stage(orch, cmd, c)
     if handled is not None:
         return handled
-    result = run(orch, cmd)
+    orch._agent_router_hint = (intent, confidence)      # the model sees the keyword guess and weighs it with context
+    try:
+        result = run(orch, cmd)
+    finally:
+        orch._agent_router_hint = None
     logger.info("[AGENT] %s -> handled=%s", result.status, result.handled)
+    if not result.handled and result.status == "chat" and confidence < EXACT_CONFIDENCE:
+        # The model read it as talk, not a task, and the router was only guessing: answer it as conversation
+        # (with context) instead of running the guessed action (that opened file searches for remarks).
+        orch._laya_vote = (cmd, "conversational")
     return result.handled
 
 

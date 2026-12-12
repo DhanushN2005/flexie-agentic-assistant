@@ -24,7 +24,7 @@ def rows_for(r: dict) -> list[dict]:
 
 def main() -> None:
     for split in ("train", "val", "test"):
-        src = [json.loads(l) for l in (DATA / f"{split}.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        src = [json.loads(ln) for ln in (DATA / f"{split}.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
         rows = [x for r in src for x in rows_for(r)]
         (DATA / f"laya_{split}.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
         print(split, len(src), "phrases ->", len(rows), "laya rows")

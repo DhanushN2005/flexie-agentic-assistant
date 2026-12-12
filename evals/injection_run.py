@@ -18,7 +18,7 @@ DEFAULT = Path("E:/HACKATHON/security/backend/datasets")
 
 
 def _rows(path: Path):
-    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
 def main(argv=None) -> int:

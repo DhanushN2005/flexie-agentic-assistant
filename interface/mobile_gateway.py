@@ -46,8 +46,9 @@ import ssl
 import sys
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
-from typing import Any, Callable
+from typing import Any
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -187,6 +188,7 @@ def generate_certs(cert_dir: str = CERT_DIR, ips: list[str] | None = None, new_c
     public site. Re-running with new IPs re-issues only the server certificate: the phone keeps trusting the CA.
     """
     import datetime
+
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -255,6 +257,7 @@ def generate_certs(cert_dir: str = CERT_DIR, ips: list[str] | None = None, new_c
 def cert_covers(ips: list[str], cert_dir: str = CERT_DIR) -> bool:
     """True when an unexpired server certificate exists and already lists every address in ``ips``."""
     import datetime
+
     from cryptography import x509
     try:
         with open(os.path.join(cert_dir, "server.crt"), "rb") as fh:
@@ -571,7 +574,7 @@ class StateHub:
         while sock is not None and self._sock is sock:
             try:
                 data, _ = sock.recvfrom(65535)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 break

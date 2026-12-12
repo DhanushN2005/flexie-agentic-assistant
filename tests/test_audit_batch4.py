@@ -25,10 +25,21 @@ def test_required_packages_complete():
 def test_install_missing_returns_failures():
     with patch.object(inst.importlib.util, "find_spec", return_value=object()):
         assert inst.install_missing() == []
-    with patch.object(inst.importlib.util, "find_spec", return_value=None), \
+    gaps = {inst._import_name(p) for p in inst.REQUIRED_PACKAGES[:2]}
+    with patch.object(inst.importlib.util, "find_spec", side_effect=lambda n: None if n in gaps else object()), \
          patch.object(inst.subprocess, "check_call", side_effect=RuntimeError("no net")):
-        failed = inst.install_missing()
-        assert set(failed) >= set(inst.REQUIRED_PACKAGES)
+        failed = inst.install_missing()                 # a few gaps: installed, and failures reported
+        assert set(failed) == set(inst.REQUIRED_PACKAGES[:2])
+
+
+def test_install_missing_stops_in_the_wrong_environment():
+    """Nearly everything missing means another Python/venv: stop with advice, never download all of Flexie into it."""
+    import pytest
+    with patch.object(inst.importlib.util, "find_spec", side_effect=ModuleNotFoundError("No module named 'google'")), \
+         patch.object(inst.subprocess, "check_call") as pip:
+        with pytest.raises(SystemExit) as e:
+            inst.install_missing()
+        assert "wrong environment" in str(e.value) and not pip.called
 
 
 # --- 13. requirements caps ---

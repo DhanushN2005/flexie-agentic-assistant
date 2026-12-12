@@ -126,6 +126,10 @@ def _imap_reset() -> None:
         m, _cached_imap = _cached_imap, None
     if m is not None:
         try:
+            m.sock.settimeout(2.0)          # a dead server must never hang shutdown
+        except Exception as _e:
+            logging.debug("imap settimeout: %s", _e)
+        try:
             m.logout()
         except Exception as _e:
             logging.debug("imap logout during reset: %s", _e)

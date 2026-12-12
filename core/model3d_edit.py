@@ -43,7 +43,7 @@ def _rgb(h: str):
 def color_family(hexc: str) -> str:
     """The plain colour word a part's colour reads as (nearest of the palette)."""
     r, g, b = _rgb(hexc)
-    best = min(_PALETTE, key=lambda n: sum((x - y) ** 2 for x, y in zip(_rgb(_PALETTE[n]), (r, g, b))))
+    best = min(_PALETTE, key=lambda n: sum((x - y) ** 2 for x, y in zip(_rgb(_PALETTE[n]), (r, g, b), strict=False)))
     return _PALETTE_FAMILY.get(best, best)
 
 

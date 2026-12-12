@@ -1,7 +1,6 @@
 import os
 import re
 
-
 _RECALL_Q = re.compile(
     r"\b(?:what|which|list|show|tell\s+me|read\s+(?:me\s+)?(?:out\s+)?)\b.*\b(?:i\s+(?:have\s+)?(?:asked|told|wanted|"
     r"said)|did\s+i\s+(?:ask|tell))\b.*\b(?:remember|memori[sz]e|keep\s+in\s+mind|save|note)\b"

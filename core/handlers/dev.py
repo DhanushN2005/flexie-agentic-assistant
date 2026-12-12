@@ -1,4 +1,6 @@
 import re
+import threading
+import time
 
 from engines.system import SystemCtrl
 from utils.config import Config
@@ -26,8 +28,6 @@ def handle_dev_explain(orch):
     return True
 
 
-import threading
-import time
 
 _BRIEFING_TTL_SECS = 300.0
 _BRIEFING_LOCK = threading.Lock()

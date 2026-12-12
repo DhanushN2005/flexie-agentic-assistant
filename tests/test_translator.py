@@ -1,9 +1,9 @@
 """The local translator is never trusted: every command it writes is verified before anything runs."""
 import pytest
+from test_agent import FakeBrain, FakeOrch
 
 from core.agent import translator
 from core.agent.tools import ToolResult
-from test_agent import FakeBrain, FakeOrch
 
 
 def router(table):

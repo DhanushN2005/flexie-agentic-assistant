@@ -20,6 +20,7 @@ import numpy as np
 
 from core import modeling3d as m3d
 
+
 def _b64(a: np.ndarray) -> str:
     return base64.b64encode(np.ascontiguousarray(a, dtype="<f4").tobytes()).decode("ascii")
 
@@ -59,6 +60,17 @@ def _write(payload: dict, path: str) -> str:
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_PAGE.replace("/*__SCENE__*/null", data, 1))
     return path
+
+
+def publish_live(html_path: str) -> None:
+    """Tell open viewer tabs (pages in the same folder) to show ``html_path`` now: writes flexie_live.js."""
+    import time as _time
+    from pathlib import Path
+    data = json.dumps({"v": int(_time.time() * 1000), "page": Path(html_path).resolve().as_uri()})
+    tmp = os.path.join(os.path.dirname(html_path), "flexie_live.js.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(f"window.__FLEXIE_LIVE = {data};\n")
+    os.replace(tmp, os.path.join(os.path.dirname(html_path), "flexie_live.js"))
 
 
 def write_viewer(spec: dict, res: dict) -> str:
@@ -129,7 +141,7 @@ _PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data: blob:;">
 <title>Flexie 3D Viewer</title>
 <style>
   :root { --bg1:#0f1220; --bg2:#1c2140; --panel:rgba(20,24,44,.78); --ink:#e8ebff; --muted:#9aa3c7; --line:rgba(255,255,255,.08); --accent:#7c8cff; }
@@ -384,6 +396,27 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// ---------- one tab: follow Flexie's newest model ----------
+// Flexie rewrites flexie_live.js next to this page whenever it builds or edits a model; this page then shows it
+// (a plain <script> works on file:// pages, fetch() would not).
+(function followFlexie() {
+  const loadedAt = Date.now();
+  const here = location.href.split("#")[0];
+  function poll() {
+    const s = document.createElement("script");
+    s.src = new URL("flexie_live.js", here).href + "?t=" + Date.now();   // the page's folder (a <base> may point elsewhere)
+    s.onload = s.onerror = function () {
+      s.remove();
+      const L = window.__FLEXIE_LIVE;
+      if (L && L.v > loadedAt && L.page) {
+        if (L.page === here) location.reload(); else location.replace(L.page);
+      }
+    };
+    document.head.appendChild(s);
+  }
+  setInterval(poll, 1500);
+})();
 </script>
 </body>
 </html>

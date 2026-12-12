@@ -64,7 +64,7 @@ It listens to voice (VAD) or keyboard (the PyQt6 floating-orb HUD; the web dashb
 
 **Not a cloud SaaS** — data stays on your machine. External calls only to free LLM APIs (Groq, Gemini) and free public APIs (weather, news, Wikipedia).
 
-**About 4,000 tests** plus a 59-case agent eval and a 158-case routing eval — CI runs pytest and ruff (both blocking) on every push via `.github/workflows/ci.yml`. Tests that touch the build-job system are isolated to a temp folder (`tests/conftest.py`), so a test run no longer writes into your Downloads folder.
+**About 4,000 tests across 148 test files** plus a 59-case agent eval and a 158-case routing eval — CI runs pytest and ruff (both blocking) on every push via `.github/workflows/ci.yml`. Tests that touch the build-job system are isolated to a temp folder (`tests/conftest.py`), so a test run no longer writes into your Downloads folder.
 
 ---
 
@@ -791,7 +791,7 @@ scaffold a Node.js CLI tool for file compression
 
 **Security** — path jail enforcement, secret neutralization (OPENAI/GROQ/GITHUB/AWS keys scrubbed), `.env.example` auto-generated.
 
-**Resource caps** — max 60 files per project (`FLEXIE_JOB_MAX_FILES`), max 300 KB per file, token budget per job (`FLEXIE_JOB_TOKEN_BUDGET`, default 50,000), hard caps on subprocesses.
+**Resource caps** — max 60 files per project (`FLEXIE_JOB_MAX_FILES`), max 300 KB per file, token budget per job (`FLEXIE_JOB_TOKEN_BUDGET`, default 150,000; only calls that produce code count), hard caps on subprocesses.
 
 **Where projects go** — each job gets its own folder `<slug>-<id>` under `Config.CODE_OUTPUT_DIR` (default `Downloads`, override with `FLEXIE_CODE_OUTPUT_DIR`), with its own git repo (git is never initialised inside a parent repo). A job that fails or is cancelled before producing any file removes its empty folder.
 
@@ -1036,7 +1036,7 @@ python interface/api_server.py  # http://localhost:8768
 | `FLEXIE_EMAIL` / `FLEXIE_PASS` | `""` | EmailEngine IMAP/SMTP (cached connection) |
 | `FLEXIE_DATA_DIR` | project root | Where databases and runtime files live |
 | `FLEXIE_CODE_OUTPUT_DIR` | `~/Downloads` | Where build-job project folders are created |
-| `FLEXIE_JOB_MAX_FILES` / `FLEXIE_JOB_MAX_FILE_SIZE_KB` / `FLEXIE_JOB_TOKEN_BUDGET` | `60` / `300` / `50000` | Build-job limits |
+| `FLEXIE_JOB_MAX_FILES` / `FLEXIE_JOB_MAX_FILE_SIZE_KB` / `FLEXIE_JOB_TOKEN_BUDGET` | `60` / `300` / `150000` | Build-job limits |
 | `FLEXIE_RETENTION_DAYS` | `30` | Telemetry and trace retention |
 | `FLEXIE_CLIPBOARD_MONITOR` | off | Opt in to clipboard history |
 | `FLEXIE_ALLOW_UNSIGNED_UI` | off | Accept unsigned UI datagrams (migration aid) |

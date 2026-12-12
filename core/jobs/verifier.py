@@ -122,6 +122,23 @@ def _candidate_to_rel(cand: str, workspace_path: str) -> str | None:
     return find_by_basename(workspace_path, os.path.basename(norm))
 
 
+def _module_under_test(test_rel: str, workspace_path: str) -> str | None:
+    """The workspace module a Python test imports first (``from app import x`` / ``import app``), as a relative path."""
+    if not test_rel.endswith(".py"):
+        return None
+    try:
+        with open(os.path.join(workspace_path, test_rel), encoding="utf-8", errors="replace") as f:
+            src = f.read(200_000)
+    except OSError:
+        return None
+    for mod in re.findall(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))", src, re.M):
+        name = (mod[0] or mod[1]).split(".")[0] if (mod[0] or mod[1]) else ""
+        for rel in (f"{name}.py", os.path.join(name, "__init__.py")):
+            if name and os.path.isfile(os.path.join(workspace_path, rel)) and not is_test_file(rel):
+                return rel
+    return None
+
+
 def extract_failing_file(error_output: str, workspace_path: str) -> str:
     """Parse error output / tracebacks to find the most likely broken source file.
 
@@ -168,8 +185,18 @@ def extract_failing_file(error_output: str, workspace_path: str) -> str:
     for cand in re.findall(r"FAILED\s+([\w./\\-]+\.py)", text):
         consider(cand)
 
-    # 4. Most recently modified non-test source file in the source tree
+    # 3b. Only a test file is in the traceback (an assertion failed): the code under test is what the test
+    # imports ("from app import app" -> app.py). Picking "the newest file" here chose static/app.js for a
+    # failing Flask API test, so the repair edited the wrong file and the build failed.
+    if test_candidate:
+        imported = _module_under_test(test_candidate, workspace_path)
+        if imported:
+            return imported
+
+    # 4. Most recently modified non-test source file in the source tree (same language as the failing test)
     exts = (".py", ".js", ".jsx", ".ts", ".tsx")
+    if test_candidate and test_candidate.endswith(".py"):
+        exts = (".py",)
     latest_file: str | None = None
     latest_mtime = 0.0
     for root, dirs, files in os.walk(workspace_path):
@@ -254,8 +281,8 @@ def vet_requirements(text: str) -> tuple[list[str], list[str]]:
     problems: list[str] = []
     for raw in (text or "").splitlines():
         line = re.sub(r"(^|\s)#.*$", "", raw).strip()
-        if not line:
-            continue
+        if not line or line.startswith("```"):
+            continue                       # a markdown fence the model left around the list is not a requirement
         if line.startswith("-"):
             problems.append(f"pip option not allowed: {line[:80]}")
         elif "://" in line or "@" in line or line.lower().startswith(("git+", "hg+", "svn+", "bzr+", "file:")):
@@ -499,6 +526,7 @@ class SmokeResult:
     port: int = 0
     matched_url: str | None = None
     warning: str | None = None
+    browser_problems: list | None = None     # JS errors seen in a real browser (None = check not run)
 
 
 _PYTHON_LAUNCHERS = {"python", "python3", "py"}
@@ -613,7 +641,8 @@ def _read_back(f) -> str:
         return ""
 
 
-def _smoke_once(workspace_path: str, argv: list[str], port: int, max_wait: float) -> tuple[SmokeResult, bool]:
+def _smoke_once(workspace_path: str, argv: list[str], port: int, max_wait: float,
+                browser: bool = False) -> tuple[SmokeResult, bool]:
     """One launch attempt. Returns (result, retry_with_new_port)."""
     env = scrubbed_env(
         {
@@ -654,10 +683,14 @@ def _smoke_once(workspace_path: str, argv: list[str], port: int, max_wait: float
 
             url = _probe(port)
             if url:
-                return SmokeResult(
+                res = SmokeResult(
                     True, f"Application successfully started and passed smoke test on port {port}.",
                     "http", port, url,
-                ), False
+                )
+                if browser:                         # the server is still up: look at the page in a real browser
+                    from core.jobs import browser_check
+                    res.browser_problems = browser_check.check(f"http://{_LOOPBACK}:{port}/")
+                return res, False
 
             # The app may ignore PORT and bind a hardcoded port: detect and probe it.
             if time.monotonic() - start > 1.5:
@@ -706,8 +739,9 @@ def start_and_smoke_test_ex(
     run_command: str,
     port: int,
     max_wait_seconds: float = -1.0,
+    browser: bool = False,
 ) -> SmokeResult:
-    """Launch the app on ``port``, poll for readiness, smoke test, and tear down."""
+    """Launch the app on ``port``, poll for readiness, smoke test (``browser``: also in a real browser), tear down."""
     if max_wait_seconds < 0:
         max_wait_seconds = getattr(Config, "JOB_SMOKE_WAIT", 12.0)
     result = SmokeResult(False, "Smoke test did not run.", "fail", port)
@@ -716,7 +750,7 @@ def start_and_smoke_test_ex(
             argv = build_run_argv(workspace_path, stack, run_command, port)
         except (PlanValidationError, ValueError, FileNotFoundError, VenvError) as e:
             return SmokeResult(False, f"Cannot start application: {e}", "fail", port)
-        result, retry = _smoke_once(workspace_path, argv, port, max_wait_seconds)
+        result, retry = _smoke_once(workspace_path, argv, port, max_wait_seconds, browser=browser)
         if not retry:
             return result
         logger.info("Smoke test port %d collided (attempt %d); picking a new port.", port, attempt + 1)

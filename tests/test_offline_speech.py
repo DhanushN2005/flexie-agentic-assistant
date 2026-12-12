@@ -13,13 +13,13 @@ import wave
 
 import numpy as np
 import pytest
+from test_voice_vad import FakeRecognizer, frame, make_voice, silence_frame
 
 import interface.offline_speech as osp
 import interface.voice as voice_module
 from core import doctor
 from core.doctor import OK, WARN
 from interface.voice import SpeakResult, VoiceInterface
-from test_voice_vad import FakeRecognizer, frame, make_voice, silence_frame
 
 
 @pytest.fixture(autouse=True)
@@ -91,10 +91,27 @@ def test_transcribe_pcm_passes_array_and_fast_options(monkeypatch):
     assert osp.transcribe_pcm(_pcm(), 16000) == "open chrome"
     audio, kw = built[0].calls[0]
     assert isinstance(audio, np.ndarray) and audio.dtype == np.float32
-    assert kw == {"language": "en", "beam_size": 1, "vad_filter": True}
+    assert kw == {"language": "en", "beam_size": 1, "vad_filter": True, "temperature": 0.0,
+                  "condition_on_previous_text": False, "without_timestamps": True}   # one pass, no retry ladder
     # singleton: a second call reuses the same model
     osp.transcribe_pcm(_pcm(), 16000)
     assert len(built) == 1
+
+
+def test_transcribe_pcm_caps_long_clips_and_never_queues(monkeypatch):
+    built = _fake_builder(monkeypatch)
+    monkeypatch.setattr(osp, "detect_device", lambda: "cpu")
+    long_clip = b"\x00\x01" * (16000 * 40)                       # 40 s of audio
+    osp.transcribe_pcm(long_clip, 16000)
+    audio, _kw = built[0].calls[-1]
+    assert audio.size == int(osp.WHISPER_MAX_SECONDS * 16000)     # only the last 15 s
+    osp._W.run_lock.acquire()                                     # an older clip is still being transcribed
+    try:
+        t0 = time.perf_counter()
+        assert osp.transcribe_pcm(_pcm(), 16000) == ""             # skipped, not queued behind it
+        assert time.perf_counter() - t0 < 3
+    finally:
+        osp._W.run_lock.release()
 
 
 def test_model_name_env_default_and_override(monkeypatch):
@@ -398,3 +415,26 @@ def test_doctor_registers_both_checks():
         t0 = time.monotonic()
         assert fn().status in (OK, WARN)          # never a failure, and fast
         assert time.monotonic() - t0 < 3.0
+
+
+def test_no_speech_from_faster_whisper_never_loads_pytorch_whisper(monkeypatch):
+    """Noise -> faster-whisper returns "" -> stop there. The openai-whisper tier imported torch (+370 MB, ~19 s)."""
+    import builtins
+    monkeypatch.setattr(osp, "transcribe_pcm", lambda raw, rate: "")
+    monkeypatch.setattr(osp, "whisper_ready", lambda: True)
+    real_import = builtins.__import__
+
+    def guard(name, *a, **k):
+        assert name not in ("whisper", "torch", "vosk"), f"{name} must not be imported"
+        return real_import(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", guard)
+    v = VoiceInterface.__new__(VoiceInterface)
+    assert v._recognize_offline(None, b"\x00\x00" * 1600, 16000) == ""
+
+
+def test_older_tiers_still_run_when_faster_whisper_is_unavailable(monkeypatch):
+    monkeypatch.setattr(osp, "transcribe_pcm", lambda raw, rate: "")
+    monkeypatch.setattr(osp, "whisper_ready", lambda: False)
+    v = VoiceInterface.__new__(VoiceInterface)
+    v._whisper_available = False                       # tier 0 off: falls through to the remaining tiers, no crash
+    assert isinstance(v._recognize_offline(None, b"\x00\x00" * 1600, 16000), str)

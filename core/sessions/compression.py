@@ -22,7 +22,7 @@ import os
 import re
 import threading
 from collections import OrderedDict
-from typing import Callable, Optional
+from collections.abc import Callable
 
 logger = logging.getLogger("Flexie.Compression")
 
@@ -31,12 +31,12 @@ MIN_SUMMARY_CHARS = 120
 MAX_SUMMARY_CHARS = 600
 _CACHE_MAX = 64
 
-_cache: "OrderedDict[str, str]" = OrderedDict()
+_cache: OrderedDict[str, str] = OrderedDict()
 _lock = threading.Lock()
-_default_llm: Optional[Callable[[str], str]] = None
+_default_llm: Callable[[str], str] | None = None
 
 
-def set_default_llm(fn: Optional[Callable[[str], str]]) -> None:
+def set_default_llm(fn: Callable[[str], str] | None) -> None:
     """Register the LLM used when FLEXIE_HISTORY_SUMMARY=llm and the caller passes none."""
     global _default_llm
     _default_llm = fn
@@ -178,7 +178,7 @@ def _key(messages: list[dict], max_chars: int, how: str) -> str:
 
 
 def summarize(messages: list[dict], max_chars: int = MAX_SUMMARY_CHARS,
-              llm: Optional[Callable[[str], str]] = None) -> str:
+              llm: Callable[[str], str] | None = None) -> str:
     """Cached summary line for ``messages`` (rule-based unless FLEXIE_HISTORY_SUMMARY=llm and an LLM is available)."""
     if not messages:
         return ""
@@ -219,7 +219,7 @@ def truncate(messages: list[dict], max_chars: int) -> list[dict]:
     return out
 
 
-def compress_history(messages, max_chars: int, llm: Optional[Callable[[str], str]] = None) -> tuple[str, list[dict]]:
+def compress_history(messages, max_chars: int, llm: Callable[[str], str] | None = None) -> tuple[str, list[dict]]:
     """Fit ``messages`` into ``max_chars``. Returns (summary_line, kept_recent_messages).
 
     Under budget: ("", messages unchanged). Over budget: the newest turns that fit (after reserving room for the

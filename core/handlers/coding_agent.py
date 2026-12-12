@@ -163,7 +163,17 @@ def _finish(orch, run: ca.AgentRun) -> None:
         if entry and entry["kind"] != "html":
             msg += " Say 'run it' to try it."
         _say(orch, msg)
-    _ui(orch, _payload(run))
+    try:
+        from core import ui_events
+        ok = run.status == "done"
+        ui_events.card(orch, "coding_agent", f"{run.label}: {ca.run_title(run)}",
+                       f"{run.status} · {run.files} files" + (f" · {short_summary(run.summary)}" if ok and run.summary else ""),
+                       icon="✅" if ok else "⚠",
+                       actions=[{"label": "Open folder", "open": run.cwd},
+                                {"label": "Continue" if not ok else "Improve it", "cmd": "continue" if not ok else "improve it"}])
+    except Exception:  # noqa: BLE001
+        pass
+    _ui(orch, _payload(run))                     # stays the last UI message (the dashboard reads it)
     _send_queued_followup(orch, run)
 
 
@@ -323,8 +333,14 @@ def _not_installed(orch, key: str, task: str, avail: dict[str, str]) -> bool:
     return True
 
 
-def begin(orch, key: str, task: str) -> bool:
-    """Start ``key`` on ``task`` (the user chose this agent, explicitly or by answering the gate)."""
+def begin(orch, key: str, task: str, title: str = "") -> bool:
+    """Start ``key`` on ``task`` (the user chose this agent, explicitly or by answering the gate).
+    ``title``: the project's name when the project router already found one (used if the brief writer fails)."""
+    title_hint = title or getattr(orch, "_project_title_hint", "") or ""
+    try:
+        orch._project_title_hint = ""
+    except Exception:  # noqa: BLE001
+        pass
     mgr = ca.CodingAgentManager.get_instance()
     if key not in ca.SPECS:
         _say(orch, f"I can drive {', '.join(_LABEL[k] for k in ca.SPECS)} so far, not {_LABEL.get(key, key)}.")
@@ -337,22 +353,46 @@ def begin(orch, key: str, task: str) -> bool:
         return _tell_waiting(orch, paused)
     active = mgr.active_run()
     if active is not None:
-        _say(orch, f"{active.label} is still working on '{short_title(active.task)}'. "
+        _say(orch, f"{active.label} is still working on '{ca.run_title(active)}'. "
                    "Say 'cancel the coding agent' to stop it.")
         return True
-    if ca.needs_clarification(task):
+    from core.project_router import good_title, is_vague
+    if ca.needs_clarification(task) or is_vague(task):
         _say(orch, f"What should {_LABEL[key]} build? Give me a sentence or two.")
         _set_pending(orch, kind="clarify", task="", agent=key, asked=1)
         return True
+    title, brief, briefed = "", task, False
     try:
-        run = mgr.start(key, task, on_done=lambda r: _finish(orch, r),
-                        on_event=lambda r, kind, **kw: _on_event(orch, r, kind, **kw))
+        from core import agent_brief
+        try:
+            orch.send_to_ui("STATE", "THINKING")        # ~2-6 s while the brief is written
+        except Exception:  # noqa: BLE001
+            pass
+        made = agent_brief.enhance(getattr(orch, "brain", None), task)
+        briefed = bool(made)
+        if made:
+            title, brief = made
+            logger.info("[CODING AGENT] brief for %s: %r (%d chars)", key, title, len(brief))
+        else:
+            logger.info("[CODING AGENT] no brief from the model; sending the request as said")
+    except Exception as e:  # noqa: BLE001   the brief is an improvement, never a reason not to start
+        logger.warning("[CODING AGENT] brief failed: %s", e)
+    # A project always gets a proper name (and so a proper folder name), even when the brief writer failed.
+    try:
+        from core.project_router import fallback_title
+        title = good_title(title) or good_title(title_hint) or fallback_title(task)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[CODING AGENT] naming failed: %s", e)
+    try:
+        run = mgr.start(key, brief, on_done=lambda r: _finish(orch, r),
+                        on_event=lambda r, kind, **kw: _on_event(orch, r, kind, **kw), title=title)
     except (OSError, ca.ActiveRunError) as e:
         _say(orch, f"I couldn't start {_LABEL[key]}: {ca.clean_text(e, 120)}")
         return True
     level = "full autonomy" if ca.autonomy() == ca.AUTONOMY_FULL else "limited to its own project folder"
-    _say(orch, f"Handing this to {_LABEL[key]}. It works on its own, {level}, and I'll tell you when it's done.")
-    _ui(orch, {"id": run.id, "status": "running", "folder": run.cwd, "agent": key, "task": task})
+    what = (f"{run.title} (with a full brief)" if briefed else run.title) if run.title else "this"
+    _say(orch, f"Handing {what} to {_LABEL[key]}. It works on its own, {level}, and I'll tell you when it's done.")
+    _ui(orch, {"id": run.id, "status": "running", "folder": run.cwd, "agent": key, "task": brief, "title": ca.run_title(run)})
     return True
 
 
@@ -383,7 +423,7 @@ short_title = ca.short_title
 
 def describe_run(run: ca.AgentRun) -> str:
     """One spoken answer to "what is it doing / is it done?" for a running or finished run."""
-    task = short_title(run.task)
+    task = ca.run_title(run)
     if run.status == "needs_input" and run.needs:
         if run.needs.kind == "permission":
             return (f"{run.label} is waiting for your decision: it wants to {run.needs.text}. "
@@ -396,6 +436,11 @@ def describe_run(run: ca.AgentRun) -> str:
     where = " You can find it in your agent projects folder."
     if run.status == "interrupted":
         waiting = f" It was waiting for you: {run.needs.text}" if run.needs else ""
+        if not run.needs and run.files and run.cwd and os.path.isfile(os.path.join(run.cwd, "README.md")):
+            # The agent often finishes and writes its README just before Flexie was closed: say so.
+            return (f"{run.label} was building '{task}' when Flexie was closed, before it reported back, but it looks "
+                    f"finished: the folder has {run.files} files and a README. Say 'open it' to see it, or 'continue' "
+                    "to send it back to work on the same project.")
         return (f"{run.label} was working on '{task}' when Flexie was closed. It had written {run.files} files, saved in your agent "
                 f"projects folder.{waiting} Say 'continue' and I'll send it back to work on the same project.")
     if run.status == "done":
@@ -487,7 +532,8 @@ def handle_contextual_query(orch, command: str):
         # After half an hour (or a restart) a bare "it" is no longer clearly the agent, but its NAME or the words of the task still are
         generic = {"project", "build", "make", "create", "with", "that", "this", "like", "into", "from", "your", "please", "simple",
                    "need", "want", "have", "write", "code", "file", "files", "page", "using", "about", "status", "progress"}
-        words = {w for w in re.findall(r"[a-z]{4,}", short_title(run.task).lower())} - generic
+        said = ca.run_title(run) + " " + run.task.rsplit("own words", 1)[-1]      # the title and what the user actually said
+        words = {w for w in re.findall(r"[a-z]{4,}", said.lower())} - generic
         mentions_task = bool(words & set(re.findall(r"[a-z]{4,}", text.lower())))
         if age > 7 * 86400 or not (named or mentions_task):
             return None
@@ -583,9 +629,14 @@ def _run_confirmed(orch, st: dict):
 def _answer_meta(orch, run: ca.AgentRun, text: str, *, about: bool, recent: bool) -> bool:
     """Answer "what prompt did you give it?" / "what is the status?" about ``run``. True if it was one of those."""
     if _PROMPT_WORD.search(text) and about:
-        _say(orch, f"I gave {run.label} this task: {ca.clean_text(run.task, 400)} I also told it to work only inside "
-                   "its own project folder, to ask me if something essential was unclear, and to finish with a README "
-                   "and a short summary.")
+        gave = f"a brief for {run.title}" if run.title else "this task"
+        _say(orch, f"I gave {run.label} {gave}: {ca.clean_text(run.task, 400)} I also told it to "
+                   "work only inside its own project folder, to ask me if something essential was unclear, and to finish "
+                   "with a README and a short summary.")
+        try:
+            orch.send_to_ui("SAY", f"Brief sent to {run.label} ({ca.run_title(run)}):\n\n{run.task}")   # the full brief, on screen
+        except Exception:  # noqa: BLE001
+            pass
         return True
     if _STATUS_WORD.search(text) and _Q_SHAPE.search(text) and (about or recent):
         _say(orch, describe_run(run))

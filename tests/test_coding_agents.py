@@ -673,3 +673,14 @@ def test_pending_check_tolerates_orchestrator_test_doubles():
     from unittest.mock import MagicMock
     assert h.handle_pending_reply(MagicMock(), "hello") is None      # attribute is a truthy mock, not a dict
     assert h.has_pending(MagicMock()) is False
+
+
+def test_an_interrupted_run_with_a_readme_is_reported_as_probably_finished(tmp_path):
+    from core import coding_agents as ca
+    from core.handlers.coding_agent import describe_run
+    (tmp_path / "README.md").write_text("Run: open index.html", encoding="utf-8")
+    run = ca.AgentRun("r1", "opencode", "OpenCode", "build a food app", str(tmp_path), status="interrupted", files=6)
+    msg = describe_run(run)
+    assert "looks finished" in msg and "6 files" in msg
+    (tmp_path / "README.md").unlink()
+    assert "looks finished" not in describe_run(run)

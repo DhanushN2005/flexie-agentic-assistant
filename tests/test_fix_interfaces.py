@@ -900,3 +900,36 @@ def test_ui23_csp_and_sri_present():
     assert "connect-src ws://localhost:8765" in csp
     link = re.search(r'<link[^>]+font-awesome[^>]+>', html).group(0)
     assert 'integrity="sha512-' in link and 'crossorigin="anonymous"' in link
+
+
+def test_inproc_sapi_never_parses_xml_and_stops_on_interrupt(monkeypatch):
+    """The fast in-process voice: text is spoken with SVSFIsNotXML, and an interrupt purges it at once."""
+    import interface.voice as vm
+    monkeypatch.setenv("FLEXIE_TTS_INPROC", "1")
+    calls = []
+
+    class FakeVoice:
+        Rate = Volume = 0
+        def Speak(self, text, flags):
+            calls.append((text, flags))
+        def WaitUntilDone(self, ms):
+            return False                      # still talking
+
+    v = object.__new__(vm.VoiceInterface)
+    v.speech_rate, v.speech_volume = 1, 100
+    v._sp_voice = FakeVoice()
+    v.interrupt_speech = True                 # stop() already called
+    assert v._speak_sapi_inproc("<pitch absmiddle='10'/>hi") == vm.SpeakResult.INTERRUPTED
+    assert calls[0] == ("<pitch absmiddle='10'/>hi", 1 | 16)      # async + not-XML
+    assert calls[1] == ("", 1 | 2)                                # purge
+
+
+def test_fenced_requirements_txt_is_unwrapped_and_installable():
+    """A model wrapped requirements.txt in ```txt fences; pip rejected it and the built app had no Flask."""
+    from core.jobs.generator import strip_fences_and_prose
+    from core.jobs.verifier import vet_requirements
+    raw = "```txt\nFlask>=2.0,<3.0\npytest>=7.0\n```"
+    assert strip_fences_and_prose("requirements.txt", raw) == "Flask>=2.0,<3.0\npytest>=7.0"
+    assert vet_requirements(raw) == (["Flask>=2.0,<3.0", "pytest>=7.0"], [])
+    md = "# Title\n\n```bash\npip install x\n```"
+    assert strip_fences_and_prose("README.md", md) == md          # a real code block inside a .md stays

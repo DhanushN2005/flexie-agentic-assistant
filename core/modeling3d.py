@@ -376,7 +376,7 @@ def _normalize_part(p: dict) -> dict:
     shape = _SHAPE_ALIASES.get(str(q.get("shape", "")).strip().lower(), str(q.get("shape", "")).strip().lower())
     size = q.get("size")
     if isinstance(size, (list, tuple)):
-        size = dict(zip(_SIZE_LIST_KEYS.get(shape, ()), size))
+        size = dict(zip(_SIZE_LIST_KEYS.get(shape, ()), size, strict=False))
     elif isinstance(size, (int, float)) and not isinstance(size, bool):
         size = {k: size for k in _SIZE_LIST_KEYS.get(shape, ())}
     size = dict(size) if isinstance(size, dict) else {}

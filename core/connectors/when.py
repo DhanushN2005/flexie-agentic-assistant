@@ -87,7 +87,7 @@ def parse_clock(text: str) -> tuple[int, int] | None:
         return None
     if not found:
         return None
-    h, mi, (a, b) = found
+    h, mi, (a, b) = found[:3]
     frag = s[a:b].lower()
     explicit = bool(re.search(r"[ap]\.?m|noon|midday|midnight", frag)) or h > 12 or h == 0
     if not explicit and 1 <= h <= 7:

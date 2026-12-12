@@ -84,6 +84,10 @@ TYPO_MAP = {
 # Natural language override patterns: (pattern, intent, confidence)
 # Checked BEFORE compiled triggers to intercept conversational phrasing.
 NL_OVERRIDES = [
+    # ── "go to sleep" = stop listening until the wake word (it used to EXIT Flexie). The PC's own sleep stays
+    #    "sleep" / "put the pc to sleep" (power). ──
+    (r"^\s*(?:hey\s+|ok(?:ay)?\s+)?(?:flexi\w*[, ]*)?(?:you\s+can\s+|please\s+)?(?:go\s+(?:back\s+)?to\s+sleep|take\s+a\s+(?:nap|rest)"
+     r"|stop\s+listening(?:\s+for\s+now)?|go\s+idle|sleep\s+now)(?:\s+(?:now|flexi\w*|please))?\W*$", "flexie_sleep", 0.98),
     # ── Bare stop-words are control words, never "close an app named <nothing>" ──
     (r"^(?:please\s+)?(?:stop|stop\s+it|stop\s+that|stop\s+talking|stop\s+speaking|be\s+quiet|shut\s+up|enough)[.!]?$", "conversational", 0.9),
     # ── Questions about Flexie's memory are recall, never web research ("memory search for ...") ──
@@ -134,6 +138,19 @@ NL_OVERRIDES = [
     (r"\bdescribe\s+(?:my\s+|the\s+)?screen\b", "vision_analyze", 0.97),
     # ── "what's the weather (in X)" ──
     (r"\bwhat'?s\s+the\s+weather\b", "weather", 0.97),
+    # ── Flexie's OWN voice on/off (text-only replies in the popup). Bare "mute"/"unmute" stay PC volume. ──
+    (r"^\s*(?:hey\s+flexi\w*[, ]+)?(?:please\s+)?(?:(?:mute|silence)\s+(?:yourself|your\s+voice|flexi\w*)|"
+     r"(?:turn|switch|put)\s+(?:your\s+)?(?:voice|speech)\s+off|(?:turn|switch)\s+off\s+(?:your\s+)?(?:voice|speech)|"
+     r"(?:voice|speech)\s+off|text[\s-]*only(?:\s+mode)?|silent\s+mode|"
+     r"(?:don'?t|do\s+not|stop)\s+(?:talk|speak)(?:ing)?\s+(?:out\s+loud|aloud|from\s+now(?:\s+on)?)|"
+     r"just\s+(?:show|type|write)\s+(?:me\s+)?(?:the\s+)?(?:answers?|replies|text))"
+     r"(?:\s+(?:for|until|till)\s+[\w:. ]{1,40})?\W*$", "voice_mute", 0.98),
+    # "mute for 5 min 30 sec" / "mute until 6 pm": a timed mute is about Flexie's voice (bare "mute" stays PC volume)
+    (r"^\s*(?:hey\s+flexi\w*[, ]+)?(?:please\s+)?(?:mute|silence)(?:\s+(?:me|it|flexi\w*))?\s+(?:for|until|till)\s+[\w:. ]{1,40}\W*$",
+     "voice_mute", 0.98),
+    (r"^\s*(?:hey\s+flexi\w*[, ]+)?(?:please\s+)?(?:unmute\s+(?:yourself|your\s+voice|flexi\w*)|"
+     r"(?:turn|switch|put)\s+(?:your\s+)?(?:voice|speech)\s+(?:back\s+)?on|(?:turn|switch)\s+on\s+(?:your\s+)?(?:voice|speech)|"
+     r"(?:voice|speech)\s+(?:back\s+)?on|(?:speak|talk)\s+(?:again|out\s+loud|aloud)|voice\s+mode)\W*$", "voice_unmute", 0.98),
     # ── System volume/audio controls (must fire before any media/youtube fallback) ──
     (r"\b(?:(?:set|turn|increase|decrease|raise|lower|reduce|down|up|change)\s+(?:the\s+)?)?volume\b", "media", 0.99),
     (r"\b(?:volume\s*(?:up|down|to|by|\d+)|mute|unmute|quieter|louder)\b", "media", 0.99),
@@ -576,6 +593,32 @@ NL_OVERRIDES.insert(0, (r"\b(?:call|text|message|email|mail|whatsapp|dm|ping|not
 NL_OVERRIDES.insert(0, (rf"^\s*(?:(?:how|why|what|when|where|which)\s+(?:do|does|did|can|could|would|should|will|is|are|happens|if|to)\b|(?:what|how)\s+(?:happens|about)\b|(?:would|is|does|do|did|will|should)\s+(?:it|that|this|there)\b|(?:is|are)\s+it\b).*\b{_DANGER_WORDS}\b", "search", 0.9))
 # Negation: "don't delete it", "do not shut down the pc" must never run the action they forbid.
 NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:don'?t|dont|do\s+not|never(?!\s*mind)|no\s+don'?t|stop\s+yourself\s+from|make\s+sure\s+(?:you\s+)?(?:don'?t|do\s+not|never))\s+\w+", "conversational", 0.9))
+# Found by the twisted-command sweep (each would otherwise do the wrong thing):
+# "take a picture of me" generated an AI image instead of using the camera
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:take|click|snap|capture|shoot)\s+(?:a\s+|my\s+|one\s+)?(?:picture|photo|pic|selfie|snap|photograph)"
+                        r"(?:\s+of\s+(?:me|us|myself|ourselves))?(?:\s+(?:now|please|with\s+the\s+(?:camera|webcam)))?\W*$", "camera_capture", 0.97))
+# "skip this song" / "play the next one" are player controls (the YouTube handler already understands them)
+NL_OVERRIDES.insert(0, (r"^(?:please\s+)?(?:play\s+(?:the\s+)?)?(?:next|skip)(?:\s+(?:to\s+the\s+next\s+)?(?:song|track|video|one|it|"
+                        r"this(?:\s+(?:song|track|video|one))?))?(?:\s+(?:please|now|on\s+youtube))?\s*[.!]?$", "youtube", 0.95))
+# "i don't like this song" is a remark, not "play a song called that"
+NL_OVERRIDES.insert(0, (r"^\s*i\s+(?:don'?t|do\s+not|dont)\s+(?:like|love|want)\s+(?:this|that|the)\s+(?:song|track|video|one|music)\b.*$",
+                        "conversational", 0.9))
+# "100 fahrenheit in celsius", "5 kg to pounds": unit conversion
+NL_OVERRIDES.insert(0, (r"^\s*(?:convert\s+|what\s+is\s+|what'?s\s+|how\s+much\s+is\s+)?-?[\d.,]+\s*(?:degrees?\s+)?(?:fahrenheit|celsius|centigrade|kelvin|"
+                        r"km|kms|kilomet(?:er|re)s?|miles?|kg|kgs|kilograms?|pounds?|lbs?|grams?|ounces?|oz|met(?:er|re)s?|feet|foot|ft|inch(?:es)?|"
+                        r"cm|centimet(?:er|re)s?|mm|lit(?:er|re)s?|gallons?|ml|mph|km/?h)\s+(?:in|to|into|as)\s+\w+.*$", "convert", 0.95))
+# "read the text on my screen" is a screen read
+NL_OVERRIDES.insert(0, (r"\b(?:read|extract|copy|get)\s+(?:out\s+)?(?:the\s+|all\s+the\s+)?(?:text|words|writing)\s+(?:on|from|in)\s+(?:my\s+|the\s+|this\s+)?screen\b",
+                        "vision_analyze", 0.97))
+# "check your health" = Flexie's self-check
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:check|run|do)\s+(?:your|a|the|flexie'?s?)\s+(?:health|health\s+check|diagnostics?|self[\s-]?check)\W*$",
+                        "doctor", 0.95))
+# "go to github" / "visit youtube": a well-known site without ".com"
+NL_OVERRIDES.insert(0, (r"^\s*(?:please\s+)?(?:go\s+to|visit|navigate\s+to|take\s+me\s+to)\s+(?:github|gmail|google|stack\s*overflow|linkedin|wikipedia|"
+                        r"amazon|flipkart|netflix|reddit|twitter|facebook|instagram|chatgpt|whatsapp\s+web|youtube)\W*$", "browser_navigate", 0.95))
+# "don't talk out loud" is itself a command (Flexie's voice off), so it goes ahead of the negation guard above.
+NL_OVERRIDES.insert(0, (r"^\s*(?:hey\s+flexi\w*[, ]+)?(?:please\s+)?(?:don'?t|dont|do\s+not|stop)\s+(?:talk|speak)(?:ing)?\s+"
+                        r"(?:out\s+loud|aloud|from\s+now(?:\s+on)?)(?:\s+(?:for|until|till)\s+[\w:. ]{1,40})?\W*$", "voice_mute", 0.98))
 # Mode switching phrasings seen in the telemetry log ("mode hacker", "dev mode?") plus natural ones; "go to focus mode" used to start a pomodoro.
 _MODE_NAMES = r"(?:professional|developer|dev|hacker|minimal|focus|normal|default|quiet|work)"
 NL_OVERRIDES.insert(0, (rf"^\s*(?:please\s+)?(?:switch|go|change|set|put\s+(?:me\s+)?in|enable|turn\s+on|activate|enter|use)\s+(?:to\s+|into\s+|me\s+(?:in|into)\s+)?"
@@ -632,6 +675,36 @@ def _hasw(text: str, words) -> bool:
 
 _REMIND_LEAD = re.compile(r"^\s*(?:please\s+)?(?:remind\s+me|set\s+(?:a\s+)?reminder|take\s+a\s+note|note\s+that|add\s+(?:a\s+)?(?:note|to-?do))\b")
 
+# ── PC power only for an instruction that starts with a power verb ─────────────────────────────────────────────
+# "sleep" / "lock" run immediately (no code word), so "i'm going to sleep now" or "my laptop goes to sleep too fast"
+# put the PC to sleep. A power word in a statement or question is conversation; a named app is closed instead;
+# Flexie itself ("restart flexie") is never the PC.
+_POWER_LEAD = re.compile(
+    r"^\s*(?:(?:hey|hi|ok(?:ay)?)\s+)?(?:flexi\w*[,.]?\s+)?(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?"
+    r"(?:(?:go\s+ahead\s+(?:and\s+)?)?(?:shut\s*down|power\s*(?:off|down)|turn\s+(?:off|of)|restart|reboot|lock|"
+    r"sleep|hibernate|suspend|log\s*(?:off|out)|sign\s*out|put)\b|cancel\b|abort\b)")
+_POWER_SELF = re.compile(r"\b(?:flexi\w*|yourself|the\s+assistant|assistant|this\s+app)\b")
+_POWER_DEVICE = re.compile(r"\b(?:pc|computer|laptop|system|machine|device|screen|windows|desktop)\b")
+_POWER_VERB_TARGET = re.compile(r"^\s*(?:please\s+)?(shut\s*down|close|kill|turn\s+off|restart|reboot|lock|sleep)\s+"
+                                r"(?:the\s+|my\s+|this\s+)?([a-z][\w.+ -]{1,30}?)\s*$")
+_POWER_NOT_A_TARGET = re.compile(r"^(?:in|at|after|within|now|right|down|up|it|everything|all|immediately|please)\b|\d")
+
+
+def _power_guard(command: str, result: tuple) -> tuple:
+    t = " ".join((command or "").lower().split())
+    t = re.sub(r"^(?:hey|hi|ok(?:ay)?)\s+flexi\w*[,.]?\s*|^flexi\w*[,.]?\s+", "", t)
+    if _POWER_SELF.search(t) and not _POWER_DEVICE.search(t):
+        return ("conversational", 0.9)            # "restart flexie": not the PC
+    m = _POWER_VERB_TARGET.match(t)
+    if m and not _POWER_DEVICE.search(m.group(2)) and not _POWER_NOT_A_TARGET.match(m.group(2).strip()):
+        if re.match(r"shut\s*down|close|kill", m.group(1)):
+            return ("app_op", 0.95)               # "shutdown chrome" closes Chrome
+        return ("conversational", 0.0)            # "restart the router", "turn off the lights": not this PC
+    if not _POWER_LEAD.match(t):
+        return ("conversational", 0.0)            # a statement or question that mentions a power word
+    return result
+
+
 class IntentRouter:
     """Enhanced Intent Routing Engine with strict priority hierarchy and advanced DOM automation."""
     def __init__(self):
@@ -676,7 +749,7 @@ class IntentRouter:
 
             ("exit", [
                 "bye", "exit", "terminate", "quit", "shutdown flexie",
-                "shutdown assistant", "stop assistant", "go to sleep",
+                "shutdown assistant", "stop assistant",
                 "close yourself", "deactivate", "goodbye", "bye flexie", "buy flexie", "by flexie", "buy flexi", "by flexi",
                 "see you later", "see ya", "catch you later", "i'm done",
                 "that's all", "we're done", "end session", "sign off",
@@ -1179,8 +1252,8 @@ class IntentRouter:
             ], 5),
 
             ("quotes", [
-                "quote", "quotes", "motivational quote", "inspire me",
-                "inspirational quote", "quote of the day", "saying",
+                "a quote", "quotes", "motivational quote", "inspire me",
+                "inspirational quote", "quote of the day", "famous saying",
                 "motivate me", "wisdom", "inspiration",
                 "give me a quote", "quote me something", "what's a good quote",
                 "words of wisdom", "inspire", "encourage me",
@@ -1483,6 +1556,12 @@ class IntentRouter:
                 return "conversational", 0.0, {}
 
     def route(self, command: str) -> tuple[str, float]:
+        result = self._route(command)
+        if result and result[0] == "power":
+            return _power_guard(command, result)
+        return result
+
+    def _route(self, command: str) -> tuple[str, float]:
         # Keep existing fast regex route as the 'First Tier' (Latency optimization)
         cmd = command.lower().strip()
         if not cmd:

@@ -45,4 +45,13 @@ def handle_weather(orch, c):
 
     orch.ctx.update(last_response=response, query=c)
     orch.speak(response)
+    try:
+        from core import ui_events
+        low = (response or "").lower()
+        icon = ("⛈" if "thunder" in low else "🌧" if any(w in low for w in ("rain", "drizzle", "shower")) else
+                "❄" if "snow" in low else "☁" if "cloud" in low or "overcast" in low else "☀")
+        ui_events.card(orch, "weather", f"Weather · {city}", str(response or "")[:300], icon=icon,
+                       actions=[{"label": "Forecast", "cmd": f"weather forecast for {city}"}])
+    except Exception:  # noqa: BLE001
+        pass
     return True

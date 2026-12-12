@@ -36,6 +36,32 @@ _REPAIR_PROMPT_BUDGET = 60_000
 _REPAIR_FILE_CAP = 12_000
 
 
+def _has_web_ui(workspace: str) -> bool:
+    """A page to look at in a browser: index.html or Flask/Jinja templates."""
+    for rel in ("index.html", os.path.join("templates", "index.html"), os.path.join("static", "index.html"),
+                os.path.join("public", "index.html")):
+        if os.path.isfile(os.path.join(workspace, rel)):
+            return True
+    tdir = os.path.join(workspace, "templates")
+    return os.path.isdir(tdir) and any(f.endswith(".html") for f in os.listdir(tdir))
+
+
+def _script_from_errors(report: str, workspace: str) -> str:
+    """The workspace script a browser error points at ("…/static/app.js:12:5"), else the main script."""
+    import re as _re
+    for path in _re.findall(r"/((?:[\w.-]+/)*[\w.-]+\.(?:js|mjs|jsx))(?::\d+)?", report or ""):
+        for cand in (path, os.path.join("static", path)):
+            if os.path.isfile(os.path.join(workspace, cand)):
+                return cand.replace("\\", "/")
+    for cand in ("static/app.js", "app.js", "static/script.js", "script.js", "static/main.js", "main.js", "src/main.js"):
+        if os.path.isfile(os.path.join(workspace, cand)):
+            return cand
+    return "app.js"
+
+
+_MISSING_PACKAGE = re.compile(r"ModuleNotFoundError|No module named|Cannot find module|ERR_MODULE_NOT_FOUND")
+
+
 class _MeteredBrain:
     """Proxy that charges every ``ask`` (prompt + reply, ~4 chars/token) to a job."""
 
@@ -44,7 +70,12 @@ class _MeteredBrain:
         self._sink = sink
 
     def ask(self, prompt: Any, *args: Any, **kwargs: Any) -> Any:
-        reply = self._brain.ask(prompt, *args, **kwargs)
+        # A build only ever wants model output: no web-search summary when every model is busy (it would be
+        # written into a file, or waste a retry). Brains without the option (test fakes) are called as before.
+        try:
+            reply = self._brain.ask(prompt, *args, allow_search=False, **kwargs)
+        except TypeError:
+            reply = self._brain.ask(prompt, *args, **kwargs)
         try:
             self._sink.tokens_used += (len(str(prompt)) + len(reply if isinstance(reply, str) else "")) // 4
         except Exception as _e:
@@ -336,6 +367,17 @@ class JobManager:
                 self._persist(job)
                 return False
             job.attempts += 1
+        missing_dep = bool(re.search(r"ModuleNotFoundError|No module named|Cannot find module|Dependency installation failed|"
+                                     r"requirements\.txt rejected", job.error or ""))
+        if missing_dep:
+            # The app could not import a package: re-running only the final check fails the same way every time.
+            # Go back to the install + test step so the dependencies are installed again.
+            idx = next((i for i, p in enumerate(job.phase_list) if p.name in ("tests_and_lint", "tests")), None)
+            if idx is not None and idx < job.current_phase:
+                for p in job.phase_list[idx:job.current_phase + 1]:
+                    p.status, p.error = "pending", None
+                job.current_phase = idx
+                logger.info("Resume of %s: re-installing dependencies (last failure was a missing package)", job.id)
         if 0 <= job.current_phase < len(job.phase_list):
             job.phase_list[job.current_phase].status = "pending"
             job.phase_list[job.current_phase].error = None
@@ -689,6 +731,11 @@ class JobManager:
 
         bug_report = str(job.metadata.get("bug_report") or "The app is not working correctly.")
         logger.info("Starting repair phase for job %s. Bug report: %s", job.id, bug_report[:200])
+        if _MISSING_PACKAGE.search(bug_report):
+            # Not a code bug: a package was never installed. Editing files can't fix that (and a "no changes" repair
+            # used to fail the whole job). The verify step that follows installs the dependencies and retries.
+            phase.output = "The app was missing a package; the next check installs the dependencies and retries."
+            return True
 
         if not self._brain:
             phase.output = "Repair phase skipped because AI brain is unavailable."
@@ -790,6 +837,20 @@ Finally, at the very end of your response, write a single short, generic sentenc
         return False
 
     # ------------------------------------------------------------------ verify
+    def _browser_heal(self, job: BuildJob, phase: JobPhase, problems: list, rerun) -> bool:
+        """JS errors seen in the browser: one bounded self-heal on the script they point at, then fail clearly."""
+        report = "Errors in the browser:\n" + "\n".join(problems)
+        ok = False
+        if self._brain and not job_cancelled():
+            ok, report, note = self._run_heal_loop(job, report, lambda m: _script_from_errors(m, job.workspace_path),
+                                                   rerun, 2)
+            if note:
+                logger.info("Browser self-heal: %s", note)
+        if not ok:
+            phase.error = ("The app starts, but its page has JavaScript errors: " + report[:900]
+                           + " Say 'fix build' to repair it.")
+        return ok
+
     def _execute_verify(self, job: BuildJob, phase: JobPhase, spec: ProjectSpec | None) -> bool:
         from core.jobs.planner import PlanValidationError, parse_run_command
         from core.jobs.verifier import (
@@ -827,12 +888,35 @@ Finally, at the very end of your response, write a single short, generic sentenc
                 phase.output = f"Build verification passed. {build_msg}"
             else:
                 port = find_free_port()
+                has_ui = _has_web_ui(job.workspace_path)
                 smoke = start_and_smoke_test_ex(
-                    job.workspace_path, stack, run_command, port, max_wait_seconds=12.0
+                    job.workspace_path, stack, run_command, port, max_wait_seconds=12.0, browser=has_ui
                 )
+                if not smoke.ok and _MISSING_PACKAGE.search(smoke.message or "") and not job_cancelled():
+                    # The app can't import a package: install the project's dependencies here and try once more
+                    # (re-running only this check failed the same way forever, whatever the phase order was).
+                    from core.jobs.verifier import install_dependencies
+                    logger.info("Verify of %s: missing package; installing dependencies and retrying", job.id)
+                    inst_ok, inst_msg = install_dependencies(job.workspace_path, stack)
+                    if inst_ok:
+                        smoke = start_and_smoke_test_ex(
+                            job.workspace_path, stack, run_command, find_free_port(), max_wait_seconds=12.0, browser=has_ui
+                        )
+                    else:
+                        phase.error = f"Dependency installation failed: {inst_msg}"
+                        return False
                 if not smoke.ok:
                     phase.error = f"Smoke test failed: {smoke.message}"
                     return False
+                if smoke.browser_problems:
+                    def _again():
+                        r = start_and_smoke_test_ex(job.workspace_path, stack, run_command, find_free_port(),
+                                                    max_wait_seconds=12.0, browser=True)
+                        return (r.ok and not r.browser_problems,
+                                r.message if not r.ok else "\n".join(r.browser_problems or []))
+                    if not self._browser_heal(job, phase, smoke.browser_problems, _again):
+                        return False
+                    passed_items.append("web interface renders")
                 passed_items.extend(["app starts", "starts cleanly"])
                 if smoke.mode == "http":
                     passed_items.append("returns 200")
@@ -846,8 +930,19 @@ Finally, at the very end of your response, write a single short, generic sentenc
             idx_candidates = [os.path.join(ws, p, "index.html") for p in ("", "dist", "build", "public")]
             found = next((p for p in idx_candidates if os.path.isfile(p) and os.path.getsize(p) > 0), None)
             if found:
+                from pathlib import Path
+
+                from core.jobs import browser_check
+                problems = browser_check.check(Path(found).as_uri())
+                if problems:
+                    def _again():
+                        again = browser_check.check(Path(found).as_uri()) or []
+                        return not again, "\n".join(again)
+                    if not self._browser_heal(job, phase, problems, _again):
+                        return False
                 passed_items.extend(["app opens in browser", "renders correctly", "web interface renders"])
-                phase.output = "Static web project verified: index.html present and non-empty."
+                phase.output = ("Static web project verified: index.html present and non-empty"
+                                + (", no JavaScript errors in a real browser." if problems is not None else "."))
             elif stack in ("python", "node") and any(True for _ in iter_source_files(ws, (".py", ".js"))):
                 phase.output = "No run command configured; sources present (nothing was launched)."
             else:

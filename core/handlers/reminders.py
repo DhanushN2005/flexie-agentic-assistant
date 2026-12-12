@@ -109,6 +109,9 @@ def handle_remind(orch, c):
     orch.memory.add_reminder(task, secs / 60.0)
 
     orch.speak(f"Got it. I'll remind you {when} to {task}.")
+    from core import ui_events
+    ui_events.card(orch, "reminder", f"Reminder · {when}", task, icon="⏰",
+                   actions=[{"label": "My reminders", "cmd": "what are my reminders"}])
     return True
 
 

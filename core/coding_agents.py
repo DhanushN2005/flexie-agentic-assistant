@@ -158,6 +158,11 @@ _GREETING = re.compile(r"^\s*(?:(?:hey|hi|ok|okay)\s+\w+[,.]?\s+)?(?:(?:can|coul
                        re.IGNORECASE)
 
 
+def run_title(run) -> str:
+    """The run's proper name (written by the model with the brief), else the first words of its task."""
+    return (getattr(run, "title", "") or "").strip() or short_title(getattr(run, "task", ""))
+
+
 def short_title(task: str, words: int = 7) -> str:
     """A name for a task that reads well aloud and works as a folder name: no greeting or politeness, first few words."""
     parts = _GREETING.sub("", task or "").split()
@@ -376,7 +381,7 @@ def build_argv(key: str, exe: str, task: str, level: str, timeout_s: int, budget
                resume_id: str | None = None, extra_allowed: tuple[str, ...] = (), reply: str | None = None) -> list[str]:
     """argv for ``key``. A resume carries the user's ``reply`` instead of the task. Batch-file shims
     (agy.cmd) go through cmd.exe, so shell metacharacters are removed from the prompt."""
-    prompt = clean_text(reply, 2000) if reply is not None else FRAME.format(task=clean_text(task, 2000), prefs=_style_hint(task))
+    prompt = clean_text(reply, 3000) if reply is not None else FRAME.format(task=clean_text(task, 3000), prefs=_style_hint(task))
     if exe.lower().endswith((".cmd", ".bat")):
         prompt = _CMD_META.sub(" ", prompt)
     if prompt.startswith("-"):
@@ -921,6 +926,7 @@ class AgentRun:
     task: str
     cwd: str
     status: str = "running"          # running | needs_input | done | failed | cancelled | timeout
+    title: str = ""                  # proper name for speech / folder (core/agent_brief.py); "" = first words of task
     started: float = field(default_factory=time.time)
     finished: float | None = None
     summary: str = ""
@@ -1003,7 +1009,7 @@ class CodingAgentManager:
             with self._lock:
                 runs = sorted(self._runs.values(), key=lambda r: r.started)[-self.KEEP_RUNS:]
                 data = [{
-                    "id": r.id, "agent_key": r.agent_key, "label": r.label, "task": r.task, "cwd": r.cwd, "status": r.status,
+                    "id": r.id, "agent_key": r.agent_key, "label": r.label, "task": r.task, "title": r.title, "cwd": r.cwd, "status": r.status,
                     "started": r.started, "finished": r.finished, "summary": r.summary, "error": r.error, "files": r.files,
                     "activity": r.activity, "tool_calls": r.tool_calls, "session_id": r.session_id, "resumes": r.resumes,
                     "pauses": r.pauses, "notes": list(r.notes), "extra_allowed": list(r.extra_allowed),
@@ -1038,7 +1044,8 @@ class CodingAgentManager:
             try:
                 needs = r.get("needs")
                 run = AgentRun(str(r["id"]), str(r["agent_key"]), str(r.get("label", r["agent_key"])), str(r.get("task", "")),
-                               str(r.get("cwd", "")), status=str(r.get("status", "done")), started=float(r.get("started") or 0),
+                               str(r.get("cwd", "")), status=str(r.get("status", "done")), title=str(r.get("title", "")),
+                               started=float(r.get("started") or 0),
                                finished=r.get("finished"), summary=str(r.get("summary", "")), error=str(r.get("error", "")),
                                files=int(r.get("files") or 0), activity=str(r.get("activity", "")), tool_calls=int(r.get("tool_calls") or 0),
                                session_id=str(r.get("session_id", "")), resumes=int(r.get("resumes") or 0), pauses=int(r.get("pauses") or 0),
@@ -1132,7 +1139,7 @@ class CodingAgentManager:
     def start(self, agent_key: str, task: str, on_done: Callable[[AgentRun], None] | None = None,
               on_event: Callable | None = None, level: str | None = None, timeout_s: float | None = None,
               budget: float | None = None, *, folder: str | None = None, resume_session: str | None = None,
-              reply: str | None = None, extra_allowed: tuple[str, ...] | list[str] = ()) -> AgentRun:
+              reply: str | None = None, extra_allowed: tuple[str, ...] | list[str] = (), title: str = "") -> AgentRun:
         """Start a run in a NEW project folder, or (``folder``) keep working in an existing one."""
         spec = SPECS.get(agent_key)
         exe = self.available().get(agent_key)
@@ -1145,8 +1152,9 @@ class CodingAgentManager:
         with self._lock:
             if any(r.active for r in self._runs.values()):
                 raise ActiveRunError("a coding agent is already working")
-            folder = folder or self.new_project_dir(task)
-            run = AgentRun(uuid.uuid4().hex[:8], agent_key, spec.label, task, folder, on_done=on_done, on_event=on_event)
+            folder = folder or self.new_project_dir(title or task)
+            run = AgentRun(uuid.uuid4().hex[:8], agent_key, spec.label, task, folder, title=title,
+                           on_done=on_done, on_event=on_event)
             run.session_id = resume_session or ""
             run.extra_allowed = list(extra_allowed)
             self._runs[run.id] = run
@@ -1166,10 +1174,10 @@ class CodingAgentManager:
         it did); a different agent is told what the project is and what to do now."""
         if agent_key == prev.agent_key and prev.session_id:
             return self.start(agent_key, prev.task, on_done, on_event, folder=prev.cwd, resume_session=prev.session_id,
-                              reply=text, extra_allowed=prev.extra_allowed)
+                              reply=text, extra_allowed=prev.extra_allowed, title=prev.title)
         reply = f"The project in this folder was started with this task: {prev.task}. Now do this: {text}"
         return self.start(agent_key, prev.task, on_done, on_event, folder=prev.cwd, reply=reply,
-                          extra_allowed=prev.extra_allowed)
+                          extra_allowed=prev.extra_allowed, title=prev.title)
 
     def resume(self, run: AgentRun, reply: str, approve: list[str] | None = None) -> None:
         """Continue a paused run: send the user's ``reply`` (and any approved allow-rules) into the same session."""

@@ -2,10 +2,10 @@
 import json
 
 import pytest
+from test_agent import FakeBrain, FakeOrch
 
 from core.agent import decision
 from core.agent.decision import Decision, reconcile
-from test_agent import FakeBrain, FakeOrch
 
 
 def D(kind, intent="", domain="", route="auto", p=0.97):

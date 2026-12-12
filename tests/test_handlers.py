@@ -2,6 +2,8 @@ import os
 import sys
 import types
 
+import pytest
+
 from core.brain import Brain
 from core.handlers import dispatch_intent, handle_context_command
 from core.handlers.agents import handle_capability_delegation
@@ -26,7 +28,6 @@ from core.handlers.files import (
     handle_file_save,
     handle_knowledge_search,
 )
-import pytest
 from core.handlers.media import handle_media, handle_play_youtube, handle_youtube
 from core.handlers.system import (
     handle_app_op,

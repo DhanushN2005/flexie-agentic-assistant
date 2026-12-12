@@ -132,7 +132,7 @@ class FlexieBackend:
         """Best-effort view of open questions from outside the Flexie process (see core/pending.py)."""
         out = []
         # a confirmation prompt that was the last thing said, under a minute ago
-        for ts, text in self.recent_speech(max_age=60.0):
+        for _ts, text in self.recent_speech(max_age=60.0):
             if "Say 'confirm'" in text:
                 out = [f"confirm: {text}"]
             else:

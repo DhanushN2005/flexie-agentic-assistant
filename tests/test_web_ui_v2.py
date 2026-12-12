@@ -39,8 +39,9 @@ def test_v2_is_self_contained_and_never_injects_data_as_html():
 
 def test_dashboard_modules_home_features_about_settings():
     modules = re.findall(r'class="nav"[^>]*data-v="(\w+)"', PAGE)
-    assert sorted(modules) == ["about", "features", "home", "settings"]
-    assert all(f'id="v-{m}"' in PAGE for m in modules) and len(re.findall(r'<main class="view', PAGE)) == 4
+    assert sorted(modules) == ["about", "builds", "features", "home", "memory", "models3d", "routines", "settings",
+                               "timeline", "usage"]                     # + the workspace pages (UI upgrade)
+    assert all(f'id="v-{m}"' in PAGE for m in modules) and len(re.findall(r'<main class="view', PAGE)) == 10
 
 
 def test_home_follows_the_design_spec_sections():

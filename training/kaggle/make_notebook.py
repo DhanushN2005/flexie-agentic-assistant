@@ -18,7 +18,10 @@ md("""
 Sessions are limited (12 h) and GPU time is about 30 h per week.
 """)
 code("""
-import torch, subprocess
+import subprocess
+
+import torch
+
 print(subprocess.run(['nvidia-smi', '-L'], capture_output=True, text=True).stdout)
 assert torch.cuda.is_available(), "No GPU: open Settings on the right and set Accelerator to GPU T4 x2, then restart the session."
 print(torch.__version__, torch.cuda.get_device_name(0))
@@ -31,7 +34,11 @@ code("""
 """)
 md("## 2. Data: unpack the bundle dataset, restore earlier progress if there is any")
 code("""
-import glob, os, shutil, zipfile
+import glob
+import os
+import shutil
+import zipfile
+
 ROOT = '/kaggle/temp/flexie' if os.path.isdir('/kaggle/temp') else '/tmp/flexie'   # not part of the saved output
 os.makedirs(ROOT, exist_ok=True)
 zips = glob.glob('/kaggle/input/**/flexie_colab_bundle.zip', recursive=True)
@@ -43,7 +50,8 @@ else:                                                 # Kaggle unpacked the zip:
     shutil.copytree(tops[0], ROOT, dirs_exist_ok=True)
     print('copied the bundle from', tops[0])
 os.chdir(ROOT)
-OUT = '/kaggle/working/flexie_out'; os.makedirs(OUT, exist_ok=True)
+OUT = '/kaggle/working/flexie_out'
+os.makedirs(OUT, exist_ok=True)
 # progress from an earlier committed run of this notebook (added as an input) is copied back so training resumes
 for prev in glob.glob('/kaggle/input/*/flexie_out') + glob.glob('/kaggle/input/*/*/flexie_out') + glob.glob('/kaggle/input/*/*/*/flexie_out'):
     shutil.copytree(prev, OUT, dirs_exist_ok=True)
@@ -63,6 +71,7 @@ Add secret**, label `HF_TOKEN`, paste the token, and tick it for this notebook.
 """)
 code("""
 import os
+
 try:
     from kaggle_secrets import UserSecretsClient
     os.environ['HF_TOKEN'] = UserSecretsClient().get_secret('HF_TOKEN')

@@ -113,6 +113,12 @@ class _AuthedUIHandler(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             self._serve_static(path[len("/static/"):])
             return
+        if path.startswith("/dash/"):
+            self._serve_dash(path[len("/dash/"):], self.path.split("?", 1)[1] if "?" in self.path else "")
+            return
+        if path in ("/manifest.webmanifest", "/sw.js"):
+            self._serve_app_file(path)
+            return
         # "/" is the new dashboard (Home + Settings). FLEXIE_WEB_UI=classic brings the old one back there;
         # /classic and /v2 always pick one explicitly, whatever the setting.
         default = HTML_FILE if os.environ.get("FLEXIE_WEB_UI", "").lower() == "classic" else HTML_FILE_V2
@@ -128,6 +134,112 @@ class _AuthedUIHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_app_file(self, path: str):
+        """Install the dashboard as its own app window (a PWA). The service worker caches nothing: the page carries
+        this run's sign-in token, so it must always come fresh from Flexie."""
+        if path == "/sw.js":
+            body = (b"// Flexie dashboard: installable, never cached (each run has a new sign-in token).\n"
+                    b"self.addEventListener('install', function () { self.skipWaiting(); });\n"
+                    b"self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });\n"
+                    b"self.addEventListener('fetch', function () { /* network only */ });\n")
+            ctype = "text/javascript; charset=utf-8"
+        else:
+            import json as _json
+            body = _json.dumps({
+                "name": "Flexie", "short_name": "Flexie", "description": "Flexie: your AI assistant's dashboard",
+                "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#070F1F",
+                "theme_color": "#0B1730",
+                "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                          {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}],
+            }).encode("utf-8")
+            ctype = "application/manifest+json"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if path == "/sw.js":
+            self.send_header("Service-Worker-Allowed", "/")
+        self.end_headers()
+        self.wfile.write(body)
+
+    UPLOAD_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".pdf", ".docx", ".txt", ".md", ".csv", ".json",
+                  ".py", ".js", ".ts", ".html", ".css", ".log"}
+
+    def do_POST(self):  # noqa: N802 - dashboard chat attachments only
+        if not _host_allowed(self.headers.get("Host")):
+            self.send_error(421, "Misdirected Request")
+            return
+        if self.path.split("?", 1)[0] != "/upload":
+            self.send_error(404)
+            return
+        token = self.headers.get("X-Flexie-Token") or ""
+        if not token or not hmac.compare_digest(token, AUTH_TOKEN):
+            self.send_error(403)
+            return
+        import json as _json
+        import re as _re
+        import uuid
+        from urllib.parse import unquote
+
+        from core.ui_actions import MAX_ATTACH_BYTES, uploads_dir
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        name = _re.sub(r"[^\w.\- ]", "_", os.path.basename(unquote(self.headers.get("X-File-Name") or "file")))[:100]
+        ext = os.path.splitext(name)[1].lower()
+        if size <= 0 or size > MAX_ATTACH_BYTES or ext not in self.UPLOAD_EXT:
+            self.send_error(413 if size > MAX_ATTACH_BYTES else 415)
+            return
+        folder = uploads_dir()
+        os.makedirs(folder, exist_ok=True)
+        for old in sorted(os.listdir(folder), key=lambda f: os.path.getmtime(os.path.join(folder, f)))[:-30]:
+            try:
+                os.remove(os.path.join(folder, old))        # keep only the last 30 attachments
+            except OSError:
+                pass
+        path = os.path.join(folder, f"{uuid.uuid4().hex[:8]}_{name}")
+        with open(path, "wb") as f:
+            f.write(self.rfile.read(size))
+        body = _json.dumps({"path": path, "name": name}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_dash(self, section: str, query: str = ""):
+        """Dashboard page data (builds, memory, usage, routines, timeline, 3D models), read-only from Flexie's own
+        files. Needs this run's token in X-Flexie-Token; no CORS headers, so other sites can't read it."""
+        token = self.headers.get("X-Flexie-Token") or ""
+        if not token or not hmac.compare_digest(token, AUTH_TOKEN):
+            self.send_error(403)
+            return
+        try:
+            import json as _json
+
+            from core import dashboard_data
+            fn = dashboard_data.SECTIONS.get(section)
+            if fn is None:
+                self.send_error(404)
+                return
+            from urllib.parse import parse_qs
+            qs = parse_qs(query or "", max_num_fields=8)
+            params = {k: str(qs[k][0])[:500] for k in dashboard_data.PARAMS.get(section, ()) if qs.get(k)}
+            body = _json.dumps(fn(None, **params), default=str).encode("utf-8")
+        except Exception as e:  # noqa: BLE001
+            logging.debug("dash %s failed: %s", section, e)
+            body = b'{"items": [], "note": "This section could not be loaded."}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 

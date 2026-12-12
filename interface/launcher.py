@@ -208,7 +208,10 @@ HOTKEY_ID = 0x1F1E
 
 
 def _make_icon_file() -> str | None:
-    """Draw the tray icon (blue orb with an F) into a temp .ico; None if PIL is unavailable."""
+    """The tray icon: Flexie's logo (interface/static/flexie.ico). Falls back to a drawn orb; None if neither works."""
+    logo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "flexie.ico")
+    if os.path.isfile(logo):
+        return logo
     try:
         import tempfile
 

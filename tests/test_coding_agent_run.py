@@ -487,7 +487,7 @@ def test_the_second_reported_session_now_behaves(tmp_path, monkeypatch):
 
     ctl = FlexieController(orch, original)
     ctl.execute("flexie ask open code to build a python snake game with 5 level")
-    assert "Handing this to OpenCode" in said[-1]
+    assert "Handing Snake Game to OpenCode" in said[-1]                 # a proper project name, even without a brief
     ctl.execute("once done let me know")
     assert "I'll tell you the moment OpenCode is done" in said[-1]
     ctl.execute("update teh open code to build the snake game with 5 levels in tht okay")

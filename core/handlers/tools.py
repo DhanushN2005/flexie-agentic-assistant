@@ -18,7 +18,33 @@ def _safe_eval(node):
         return _BINOPS[type(node.op)](left, right)
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARYOPS:
         return _UNARYOPS[type(node.op)](_safe_eval(node.operand))
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FUNCS
+            and len(node.args) == 1 and not node.keywords):
+        return _FUNCS[node.func.id](_safe_eval(node.args[0]))
     raise ValueError("unsupported expression")
+
+
+class CalcError(ValueError):
+    """A maths question with a plain-English reason it has no answer."""
+
+
+def _sqrt(x):
+    if x < 0:
+        raise CalcError("The square root of a negative number has no real answer.")
+    import math
+    return math.sqrt(x)
+
+
+def _fact(x):
+    import math
+    if x < 0 or x != int(x):
+        raise CalcError("Factorial only works for whole numbers zero or more.")
+    if x > 1000:
+        raise CalcError("That factorial is too large to say.")
+    return math.factorial(int(x))
+
+
+_FUNCS = {"sqrt": _sqrt, "fact": _fact}
 
 
 _BINOPS = {
@@ -32,9 +58,32 @@ _BINOPS = {
 _UNARYOPS = {ast.USub: operator.neg, ast.UAdd: operator.pos}
 
 
+_NUM_WORD = (r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
+             r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)")
+
+
+def _words_to_digits(text: str) -> str:
+    """'two plus twenty five' -> '2 plus 25' (runs of number words, 'and' allowed inside a run)."""
+    from utils.voice_parse import parse_number
+
+    def repl(m):
+        v = parse_number(m.group(0))
+        return str(v) if v is not None else m.group(0)
+    return re.sub(rf"\b{_NUM_WORD}(?:[\s-]+(?:and\s+)?{_NUM_WORD})*\b", repl, text)
+
+
 def _extract_expr(c: str) -> str:
-    text = c.lower()
+    text = _words_to_digits(c.lower())
     text = re.sub(r"(\d)\s*x\s*(\d)", r"\1*\2", text)                  # "2x3", "2 x 3"
+    # functions and fractions (before the generic replacements eat "of")
+    text = re.sub(r"\b(?:square\s+root|sqrt|root)\s+(?:of\s+)?(-?[\d.]+(?:e[+-]?\d+)?)", r" sqrt(\1) ", text)
+    text = re.sub(r"\bfactorial\s+(?:of\s+)?([\d.]+)|([\d.]+)\s*(?:factorial|!)", lambda m: f" fact({m.group(1) or m.group(2)}) ", text)
+    text = re.sub(r"\b(?:a\s+)?half\s+of\b", " 0.5* ", text)
+    text = re.sub(r"\b(?:a|one)\s+third\s+of\b", " (1/3)* ", text)
+    text = re.sub(r"\b(?:a|one)\s+quarter\s+of\b", " 0.25* ", text)
+    text = re.sub(r"\b(?:double|twice)\s+(?:of\s+)?", " 2* ", text)
+    text = re.sub(r"\b(?:triple|thrice)\s+", " 3* ", text)
+    text = re.sub(r"\braised\s+to(?:\s+the\s+power(?:\s+of)?)?\b|\bto\s+the\s+power(?:\s+of)?\b|\^", " ** ", text)
     text = re.sub(r"\bnegative\s+(?=\d)", "-", text)                    # "negative 5 plus 3"
     text = re.sub(r"(^|[^\d\s]\s*|\b(?:is|of|calculate|compute|what's)\s+)minus\s+(?=\d)", r"\1-", text)  # leading "minus 5"
     replacements = [
@@ -56,7 +105,7 @@ def _extract_expr(c: str) -> str:
     ]
     for pattern, repl in replacements:
         text = re.sub(pattern, repl, text)
-    return "".join(re.findall(r"\d+\.?\d*|\*\*|[+\-*/%()]", text))
+    return "".join(re.findall(r"sqrt|fact|\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|\*\*|[+\-*/%()]", text))
 
 
 def handle_calc(orch, c):
@@ -67,14 +116,36 @@ def handle_calc(orch, c):
     try:
         tree = ast.parse(expr, mode="eval")
         result = _safe_eval(tree)
-        if isinstance(result, float) and result.is_integer():
-            result = int(result)
-        orch.speak(f"That equals {result}.")
+        said = _say_number(result)
+        orch.speak(f"That equals {said}.")
         orch.ctx.update(last_response=str(result))
+    except CalcError as e:
+        orch.speak(str(e))
+    except ZeroDivisionError:
+        orch.speak("You can't divide by zero.")
     except Exception as _e:
         logging.debug("[core/handlers/tools.py:67] Swallowed exception: %s: %s", type(_e).__name__, _e)
-        orch.speak("I couldn't calculate that. Please try a simpler math question.")
+        msg = str(_e)
+        orch.speak("That number is too large to work out." if "too large" in msg or isinstance(_e, OverflowError)
+                   else "I couldn't calculate that. Please try a simpler math question.")
     return True
+
+
+def _say_number(result) -> str:
+    """A result that reads well aloud: 0.3 not 0.30000000000000004, no 400-digit numbers."""
+    import math
+    if isinstance(result, float):
+        if math.isinf(result) or math.isnan(result):
+            raise CalcError("That number is too large to work out.")
+        if result.is_integer() and abs(result) < 1e15:
+            result = int(result)
+        else:
+            return f"{result:.10g}".replace("e+", " times ten to the ").replace("e-", " times ten to the minus ")
+    if isinstance(result, int) and abs(result) >= 10 ** 15:
+        digits = len(str(abs(result)))
+        lead = f"{result / 10 ** (digits - 1):.3g}"
+        return f"about {lead} times ten to the {digits - 1} (a {digits}-digit number)"
+    return str(result)
 
 
 def handle_status(orch, c):

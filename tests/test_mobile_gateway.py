@@ -5,6 +5,7 @@ import time
 import httpx
 import pytest
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from interface import mobile_gateway as mg
 
@@ -211,7 +212,7 @@ def test_hub_whitelists_tags_and_tracks_pending_approval():
 
 
 def test_stream_requires_auth_and_delivers_events(env):
-    with pytest.raises(Exception):
+    with pytest.raises(WebSocketDisconnect):
         with env.client.websocket_connect("/m/stream") as ws:
             ws.send_text(json.dumps({"auth": "bad.token"}))
             ws.receive_json()
@@ -231,7 +232,7 @@ def test_stream_requires_auth_and_delivers_events(env):
 def test_stream_refused_when_panicking(env):
     token = pair(env)
     env.store.set_disabled(True)
-    with pytest.raises(Exception):
+    with pytest.raises(WebSocketDisconnect):
         with env.client.websocket_connect("/m/stream") as ws:
             ws.send_text(json.dumps({"auth": token}))
             ws.receive_json()
@@ -320,7 +321,7 @@ def test_public_clients_are_refused_before_anything_else(tmp_path):
         assert c.get("/m/health").status_code == 403
         assert c.get("/").status_code == 403
         assert c.post("/m/pair", json={"code": "x"}).status_code == 403
-        with pytest.raises(Exception):
+        with pytest.raises(WebSocketDisconnect):
             with c.websocket_connect("/m/stream"):
                 pass
 

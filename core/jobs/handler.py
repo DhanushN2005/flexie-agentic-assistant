@@ -71,8 +71,8 @@ def _job_is_live(mgr: Any, job: Any) -> bool:
         return False
 
 
-def handle_job_intent(orch: Any, intent: str, command: str) -> bool:
-    """Single entry point for orchestrator dispatch to the background job runner."""
+def job_manager_for(orch: Any):
+    """The build manager, wired to this Flexie's brain, voice and screens (once). Used by voice and the dashboard."""
     mgr = JobManager.get_instance()
     mgr.set_ai_context(getattr(orch, "brain", None), getattr(orch, "voice", None))
 
@@ -80,19 +80,34 @@ def handle_job_intent(orch: Any, intent: str, command: str) -> bool:
     if not getattr(mgr, "_orch_bridge_attached", False):
         def _job_notify(event_name: str, payload: dict):
             try:
+                from core import ui_events
                 if event_name == "done":
                     orch.speak(f"Build complete for {payload.get('title')}. Everything is ready.")
                     orch.send_to_ui("JOB_DONE", payload)
+                    ui_events.card(orch, "build", f"Build ready: {payload.get('title')}", "All phases passed.", icon="✅",
+                                   actions=[{"label": "Open folder", "open": payload.get("workspace") or ""},
+                                            {"label": "Run it", "cmd": "run the project"}])
                 elif event_name == "failed":
                     orch.speak(f"Build phase {payload.get('phase')} failed. {payload.get('error')}")
                     orch.send_to_ui("JOB_FAILED", payload)
+                    ui_events.card(orch, "build", f"Build stopped at {payload.get('phase')}", str(payload.get("error") or "")[:300],
+                                   icon="⚠", actions=[{"label": "Fix it", "cmd": "fix the build"},
+                                                      {"label": "Resume", "cmd": "resume build"}])
                 elif event_name in ("started", "paused", "cancelled", "phase_done"):
+                    if event_name == "phase_done":                   # popup step + orb progress ring
+                        ui_events.step(orch, int(payload.get("index", 0) or 0), f"build: {payload.get('phase')} done", "ok")
                     orch.send_to_ui(f"JOB_{event_name.upper()}", payload)
             except Exception as e:
                 logger.debug("Bridge notification error: %s", e)
 
         mgr.register_notifier(_job_notify)
         mgr._orch_bridge_attached = True
+    return mgr
+
+
+def handle_job_intent(orch: Any, intent: str, command: str) -> bool:
+    """Single entry point for orchestrator dispatch to the background job runner."""
+    mgr = job_manager_for(orch)
 
     command = (command or "").strip()
 

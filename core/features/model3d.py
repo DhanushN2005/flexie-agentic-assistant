@@ -144,8 +144,13 @@ def _viewer_mode() -> str:
     return "system" if os.environ.get("FLEXIE_3D_VIEWER", "flexie").strip().lower() == "system" else "flexie"
 
 
-def _open(path: str) -> str:
-    """'flexie' (Flexie's viewer in the browser), 'viewer' (a 3D app), 'folder' (Explorer, file selected) or ''."""
+_viewer_tab = {"opened": 0.0, "folder": ""}
+_REUSE_TAB_SECONDS = 2 * 3600
+
+
+def _open(path: str, new_tab: bool = False) -> str:
+    """'flexie' (Flexie's viewer in a new tab), 'reused' (the open viewer tab switched to it), 'viewer' (a 3D app),
+    'folder' (Explorer, file selected) or ''. ``new_tab``: the user asked to open it, so always open a tab."""
     if os.environ.get("FLEXIE_3D_AUTO_OPEN", "1") == "0":
         return ""
     try:
@@ -154,9 +159,21 @@ def _open(path: str) -> str:
             if not os.path.isfile(html):
                 from core.modeling3d_viewer import viewer_from_obj
                 html = viewer_from_obj(path)
+            import time as _time
             import webbrowser
             from pathlib import Path
+
+            from core.modeling3d_viewer import publish_live
+            folder = os.path.dirname(os.path.abspath(html))
+            try:
+                publish_live(html)                     # an open viewer tab follows to this model / edit
+            except OSError as e:
+                logger.info("3d: could not update the live viewer file: %s", e)
+            recent = (_time.time() - _viewer_tab["opened"] < _REUSE_TAB_SECONDS and _viewer_tab["folder"] == folder)
+            if recent and not new_tab and os.environ.get("FLEXIE_3D_REUSE_TAB", "1") != "0":
+                return "reused"
             if webbrowser.open(Path(html).resolve().as_uri()):
+                _viewer_tab.update(opened=_time.time(), folder=folder)
                 return "flexie"
         if has_viewer(os.path.splitext(path)[1]):
             os.startfile(path)                                         # 3D Viewer / Blender / a slicer
@@ -175,6 +192,8 @@ _NO_VIEWER = " I opened its folder. The STL file is the one to send to a slicer 
 def _opened_note(how: str) -> str:
     if how == "flexie":
         return " Opening it in my 3D viewer: drag to rotate, scroll to zoom."
+    if how == "reused":
+        return " It's showing in your open 3D viewer tab (say 'open the 3D model' if you closed it)."
     return " Opening it now." if how == "viewer" else _NO_VIEWER if how == "folder" else ""
 
 
@@ -239,6 +258,12 @@ def handle_create(orch, command: str) -> bool:
                                + (f"\nViewer: {res['html']}" if res.get("html") else ""))
     except Exception:  # noqa: BLE001
         pass
+    from core import ui_events
+    ui_events.card(orch, "model3d", f"3D model: {os.path.splitext(os.path.basename(res['obj']))[0]}",
+                   f"{len(spec.get('parts', []))} parts ({how}). Saved in {os.path.dirname(res['obj'])}", icon="🧊",
+                   actions=[{"label": "Open viewer", "open": res.get("html") or res["obj"]},
+                            {"label": "Open folder", "open": os.path.dirname(res["obj"])},
+                            {"label": "Make it bigger", "cmd": "make it bigger"}])
     return True
 
 
@@ -260,7 +285,7 @@ def handle_open(orch, command: str) -> bool:
     if named:
         name = os.path.splitext(os.path.basename(named))[0].replace("_", " ")
         _focus({"obj": named, "name": name})
-        how = _open(named)
+        how = _open(named, new_tab=True)
         orch.speak(f"Opening your 3D {name}." if how in ("viewer", "flexie") else
                    f"Your 3D {name} is in {_where(named)}." + _opened_note(how))
         return True
@@ -268,7 +293,7 @@ def handle_open(orch, command: str) -> bool:
         last = dict(_last)
     if last and os.path.isfile(last.get("obj", "")):
         _focus(last)
-        how = _open(last["obj"])
+        how = _open(last["obj"], new_tab=True)
         orch.speak(f"Opening your 3D {last['name']}." if how in ("viewer", "flexie") else
                    f"Your 3D {last['name']} is in {_where(last['obj'])}." + _opened_note(how))
         return True
@@ -280,7 +305,7 @@ def handle_open(orch, command: str) -> bool:
         return True
     path = os.path.join(folder, files[0])
     _focus({"obj": path, "name": files[0][:-4].replace("_", " ")})
-    how = _open(path)
+    how = _open(path, new_tab=True)
     orch.speak(f"Opening {files[0][:-4]}." if how in ("viewer", "flexie") else f"Your latest model is {files[0]}." + _opened_note(how))
     return True
 

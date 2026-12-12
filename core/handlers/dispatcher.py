@@ -440,6 +440,23 @@ def dispatch_intent(orch, intent, c, silent):
             return handle_comm(orch, c)
         if intent == "voice":
             return handle_voice(orch, c)
+        if intent == "flexie_sleep":
+            # Same state as the 30 s inactivity timeout: Flexie keeps running and wakes on its name.
+            orch.active = False
+            ctl = getattr(orch, "controller", None)
+            if ctl is not None and hasattr(ctl, "_clear_pending"):
+                ctl._clear_pending(reject=True)
+            orch.speak("Going to sleep. Say Flexie when you need me.")
+            orch.send_to_ui("STATE", "SLEEP")
+            return True
+        if intent in ("voice_mute", "voice_unmute"):
+            from core.voice_mute import mute_seconds
+            secs = mute_seconds(c) if intent == "voice_mute" else None
+            if secs == 0:
+                orch.speak("That's no time at all, so I left my voice on.")      # never "mute forever" by accident
+                return True
+            orch.set_voice_muted(intent == "voice_mute", seconds=secs)
+            return True
         if intent == "intel":
             return handle_intel(orch, c)
         if intent == "calc":

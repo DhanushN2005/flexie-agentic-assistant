@@ -58,8 +58,9 @@ def from_pubchem(name: str):
     if rd is None or not name:
         return None
     Chem, AllChem = rd[0], rd[1]
-    import requests
     from urllib.parse import quote
+
+    import requests
     for record in ("3d", "2d"):
         try:
             r = requests.get(PUBCHEM.format(quote(name.strip())), params={"record_type": record}, timeout=TIMEOUT)

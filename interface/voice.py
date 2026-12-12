@@ -132,6 +132,8 @@ VAD_MIN_UTTERANCE_SECONDS = 0.24   # shorter blips are never sent to ASR
 VAD_PRE_ROLL_SECONDS = 0.3         # audio kept before the detected onset
 VAD_STUCK_MUTE_SECONDS = 30.0   # long TTS replies may legitimately run 10-25s
 VAD_MIC_SAMPLE_RATE = 16000     # preferred rate: Google ASR + webrtcvad optimum
+# Google found no words: a short clip may be a command it misheard (retry offline), a long one is background talk.
+OFFLINE_RETRY_MAX_SECONDS = _env_number("FLEXIE_OFFLINE_RETRY_MAX_SECONDS", 6.0)
 
 
 class VoiceInterface:
@@ -148,6 +150,7 @@ class VoiceInterface:
     _mic_ready = None
     _kokoro_disabled = False
     _kokoro_fail_count = 0
+    muted = False            # Flexie's voice is off: nothing is spoken (orchestrator.set_voice_muted)
 
     def __init__(self):
         self.recognizer = sr.Recognizer()
@@ -316,10 +319,60 @@ class VoiceInterface:
                 logging.debug("[interface/voice.py:235] Swallowed exception: %s: %s", type(_e).__name__, _e)
         return SpeakResult.FAILED
 
+    _sp_voice = None
+    _sp_failed = False
+
+    def _sapi_voice(self):
+        """One SAPI voice kept alive in the speech thread (COM, in-process).
+
+        Starting PowerShell for every sentence cost 1-2 s each, so replies fell a
+        whole turn behind. Must only be called from the speech worker thread.
+        """
+        if os.getenv("FLEXIE_TTS_INPROC", "1").strip().lower() in ("0", "off", "false", "no"):
+            return None                       # PowerShell path only (tests set this so nothing is spoken aloud)
+        if self._sp_voice is None and not self._sp_failed:
+            try:
+                import pythoncom
+                import win32com.client
+                pythoncom.CoInitialize()
+                self._sp_voice = win32com.client.Dispatch("SAPI.SpVoice")
+                logging.info("TTS [SAPI]: in-process voice ready")
+            except Exception as e:  # noqa: BLE001 - no pywin32 / no SAPI: use PowerShell
+                self._sp_failed = True
+                logging.info("TTS [SAPI]: in-process voice unavailable (%s); using PowerShell", e)
+        return self._sp_voice
+
+    def _speak_sapi_inproc(self, text: str) -> SpeakResult:
+        v = self._sapi_voice()
+        if v is None:
+            return SpeakResult.FAILED
+        SVSF_ASYNC, SVSF_PURGE, SVSF_NOT_XML = 1, 2, 16      # text is never parsed as SAPI XML
+        try:
+            try:
+                v.Rate = max(-10, min(10, int(self.speech_rate)))
+                v.Volume = max(0, min(100, int(self.speech_volume)))
+            except (TypeError, ValueError):
+                pass
+            v.Speak(text.replace("\x00", ""), SVSF_ASYNC | SVSF_NOT_XML)
+            while not v.WaitUntilDone(20):
+                if self._interrupted():
+                    logging.info("TTS [SAPI]: interruption detected - purging speech")
+                    v.Speak("", SVSF_ASYNC | SVSF_PURGE)
+                    return SpeakResult.INTERRUPTED
+            return SpeakResult.SPOKEN
+        except Exception as e:  # noqa: BLE001
+            logging.warning("TTS [SAPI]: in-process speech failed (%s); using PowerShell", e)
+            self._sp_voice = None
+            self._sp_failed = True
+            return SpeakResult.FAILED
+
     def _speak_sapi(self, text: str) -> SpeakResult:
-        """Offline SAPI fallback via PowerShell System.Speech (robotic but reliable)."""
+        """Offline SAPI: in-process voice first (fast), PowerShell System.Speech as the fallback."""
         logging.info(f"TTS [SAPI]: Speaking: '{text}'")
         self._playing_gen = self._gen
+        result = self._speak_sapi_inproc(text)
+        if result != SpeakResult.FAILED:
+            return result
         try:
             import subprocess
             env = dict(os.environ)
@@ -529,7 +582,7 @@ class VoiceInterface:
     def speak(self, text: str, interrupt: bool = False):
         """Queues speech after cleanup. Sentences batch into ~2-sentence chunks
         so neural playback flows naturally instead of choppy per-sentence clips."""
-        if not text:
+        if not text or self.muted:
             return
 
         text = prepare_speech_text(text)
@@ -556,10 +609,13 @@ class VoiceInterface:
         sentences = [x.strip() for x in re.split(r'(?<=[!?])\s+|(?<=[^\d\s][.])\s+', text) if x.strip()]
         with self._buffer_lock:
             gen = self._gen
+            # Nothing playing: send the first sentence on its own so Flexie starts talking at once.
+            first_alone = not self.is_speaking and self.speech_queue.empty()
             for sentence in sentences:
                 self._speech_buffer = (self._speech_buffer + " " + sentence).strip() if self._speech_buffer else sentence
                 n_sentences = len(re.findall(r"[.!?]", self._speech_buffer))
-                if n_sentences >= 2 or len(self._speech_buffer) >= 200:
+                if first_alone or n_sentences >= 2 or len(self._speech_buffer) >= 200:
+                    first_alone = False
                     self.speech_queue.put((gen, self._speech_buffer))
                     self._speech_buffer = ""
             # Flush any remainder so nothing is ever silently withheld.
@@ -818,6 +874,10 @@ class VoiceInterface:
                     # rescaled value against an unscaled threshold is what made
                     # every utterance look like silence.
                     rms, peak = _frame_rms_peak(raw_chunk, count)
+                    if speech_started and time.time() - getattr(self, "_level_sent", 0.0) > 0.14:
+                        # mic level for the popup's waveform, only while the user is talking (~7 per second)
+                        self._level_sent = time.time()
+                        self.send_to_ui("LEVEL", str(min(100, int(rms / 25))))
                     if rms > max_rms_seen:
                         max_rms_seen = rms
                     if peak > max_peak_seen:
@@ -997,8 +1057,14 @@ class VoiceInterface:
                     logging.info(f"VAD [Recognized Online]: \"{recognized_text}\"")
                     self._asr_fail_count = 0  # reset failure streak
                 except Exception as online_err:
-                    logging.warning(f"Online ASR failed ({type(online_err).__name__}), trying offline: {online_err}")
-                    recognized_text = self._recognize_offline(audio_data, bytes(audio_buffer), sample_rate)
+                    clip_s = len(audio_buffer) / float(sample_rate * sample_width)
+                    if isinstance(online_err, sr.UnknownValueError) and clip_s > OFFLINE_RETRY_MAX_SECONDS:
+                        # Google heard sound but no words in a long clip: TV / room talk. Re-running it through the
+                        # offline model cost 17-28 s per clip on a busy CPU and only ever produced noise.
+                        logging.info(f"Online ASR: no words in {clip_s:.1f}s of audio (background noise), skipping offline retry")
+                    else:
+                        logging.warning(f"Online ASR failed ({type(online_err).__name__}), trying offline: {online_err}")
+                        recognized_text = self._recognize_offline(audio_data, bytes(audio_buffer), sample_rate)
             else:
                 logging.info("System is offline. Initiating offline ASR pipeline...")
                 recognized_text = self._recognize_offline(audio_data, bytes(audio_buffer), sample_rate)
@@ -1006,9 +1072,9 @@ class VoiceInterface:
             # Consecutive failure feedback — speak so user knows something's wrong
             if not recognized_text:
                 self._asr_fail_count = getattr(self, "_asr_fail_count", 0) + 1
-                if self._asr_fail_count == 3:
+                if self._asr_fail_count == 3 and not self.muted:
                     self._speak_sapi("Sorry, I'm having trouble hearing you. Please speak clearly.")
-                elif self._asr_fail_count >= 6:
+                elif self._asr_fail_count >= 6 and not self.muted:
                     self._speak_sapi("Could you repeat that?")
                     self._asr_fail_count = 0
             else:
@@ -1074,8 +1140,12 @@ class VoiceInterface:
                 return text
         except Exception as e:
             logging.warning(f"faster-whisper offline ASR failed: {e}")
+        if offline_speech.whisper_ready():
+            # faster-whisper is working and heard no words (noise / TV). The older tiers below cannot do better, and
+            # the next one imports PyTorch: about +370 MB of memory and a ~19 s freeze, every time it was reached.
+            return ""
 
-        # Fallback Tier 0: Whisper (best offline quality, fast-fails if ffmpeg unavailable)
+        # Fallback Tier 0: Whisper (only when faster-whisper is not installed or could not load)
         if getattr(self, "_whisper_available", True):
             try:
                 import os as _os

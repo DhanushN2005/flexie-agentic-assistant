@@ -180,7 +180,7 @@ def template_summary(data: dict, now: datetime | None = None) -> str:
         out.append(w["text"].rstrip(".") + ".")
     r = data.get("reminders")
     if r and r.get("reminders"):
-        out.append(f"Reminders: " + ", ".join(r["reminders"][:3]) + ".")
+        out.append("Reminders: " + ", ".join(r["reminders"][:3]) + ".")
     n = data.get("news")
     if n and n.get("headlines"):
         out.append("Headlines: " + "; ".join(n["headlines"][:3]) + ".")

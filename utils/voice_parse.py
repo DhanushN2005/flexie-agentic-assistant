@@ -176,6 +176,20 @@ _CLOCK_24 = re.compile(r"(?<![\w:.])(?P<h>\d{1,2}):(?P<m>\d{2})(?![\d:])")
 _NOON = re.compile(r"\b(?:at\s+)?noon\b|\b(?:at\s+)?midday\b", re.IGNORECASE)
 _MIDNIGHT = re.compile(r"\b(?:at\s+)?midnight\b", re.IGNORECASE)
 _TOMORROW = re.compile(r"\btomorrow\b", re.IGNORECASE)
+_PAST_TO = re.compile(r"\b(?:at\s+)?(?P<part>half|quarter)\s+(?P<dir>past|to)\s+(?P<h>\d{1,2}|one|two|three|four|five|six|seven|eight|"
+                      r"nine|ten|eleven|twelve)\s*(?:" + _AMPM + r")?(?!\w)", re.IGNORECASE)
+_WORD_HOURS = {w: i for i, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                                             "ten", "eleven", "twelve"))}
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_WEEKDAY = re.compile(r"\b(?P<next>next\s+|this\s+|on\s+)?(?P<d>mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(?:day|nesday|sday|urday|rsday)?\b",
+                      re.IGNORECASE)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_MONTH = r"(?P<mon>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_DATE = re.compile(r"(?:\bon\s+)?\b(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH + r"\b|\b" + _MONTH.replace("mon>", "mon2>")
+                   + r"\s+(?P<day2>\d{1,2})(?:st|nd|rd|th)?\b", re.IGNORECASE)
+_HOUR_WORDS = {w: str(i) for i, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+                                                  "nine", "ten", "eleven", "twelve"))}
+_HOUR_WORD = re.compile(r"\b(past|to|at)\s+(" + "|".join(list(_HOUR_WORDS)[1:]) + r")\b", re.IGNORECASE)
 _IN_DUR = re.compile(r"\bin\s+(?:about\s+|around\s+)?(?=" + _NUM_TOKEN + r"\s*" + _UNIT + r"|half\s+an?\s+hour)",
                      re.IGNORECASE)
 
@@ -203,15 +217,31 @@ def _find_clock(text: str):
     """Locate an absolute clock time; returns (hour, minute, span) or None."""
     if _NOON.search(text):
         m = _NOON.search(text)
-        return 12, 0, m.span()
+        return 12, 0, m.span(), True
     if _MIDNIGHT.search(text):
         m = _MIDNIGHT.search(text)
-        return 0, 0, m.span()
+        return 0, 0, m.span(), True
+    m = _PAST_TO.search(text)
+    if m:
+        hraw = m.group("h").lower()
+        hour = _WORD_HOURS[hraw] if hraw in _WORD_HOURS else int(hraw)
+        if not 1 <= hour <= 12:
+            raise TimeParseError(f"{hour} is not a valid hour.")
+        mins = {"half": 30, "quarter": 15}.get(m.group("part"), 0)
+        if m.group("dir") == "to":
+            hour, mins = (hour - 1) or 12, 60 - mins
+        ampm = (m.group("ampm") or "").lower()
+        if ampm == "p" and hour < 12:
+            hour += 12
+        elif ampm == "a" and hour == 12:
+            hour = 0
+        return hour, mins, m.span(), bool(ampm)
     for rx in (_CLOCK_AMPM, _CLOCK_AT, _CLOCK_24):
         m = rx.search(text)
         if m:
             h, mi = _clock_fields(m)
-            return h, mi, m.span()
+            explicit = bool(m.groupdict().get("ampm")) or rx is _CLOCK_24 or h == 0 or h > 12
+            return h, mi, m.span(), explicit
     return None
 
 
@@ -225,7 +255,7 @@ def time_phrase_spans(text: str):
         if pre:
             start = pre.start()
         spans.append((start, m.end()))
-    for rx in (_HALF_HOUR_RE, _AND_HALF_RE, _TOMORROW, _NOON, _MIDNIGHT):
+    for rx in (_HALF_HOUR_RE, _AND_HALF_RE, _TOMORROW, _NOON, _MIDNIGHT, _WEEKDAY, _DATE, _PAST_TO):
         spans.extend(m.span() for m in rx.finditer(text))
     clock = None
     try:
@@ -273,6 +303,33 @@ def seconds_until(target: datetime, now: datetime) -> float:
         return (target - now).total_seconds()
 
 
+def _find_day(text: str, now: datetime):
+    """The date named by 'on 25th december' / 'december 25' / 'next monday' / 'on friday', or None.
+    Raises TimeParseError for a date that does not exist ('31st february')."""
+    m = _DATE.search(text)
+    if m:
+        mon = (m.group("mon") or m.group("mon2"))[:3].lower()
+        day = int(m.group("day") or m.group("day2"))
+        month = _MONTHS.index(mon) + 1
+        for year in (now.year, now.year + 1):
+            try:
+                d = datetime(year, month, day).date()
+            except ValueError:
+                raise TimeParseError(f"{mon.capitalize()} {day} isn't a real date.") from None
+            if d >= now.date():
+                return d, "date"
+        return None
+    m = _WEEKDAY.search(text)
+    if m:
+        key = m.group("d")[:3].lower()
+        wd = [w[:3] for w in _WEEKDAYS].index(key)
+        ahead = (wd - now.weekday()) % 7
+        if ahead == 0 and (m.group("next") or "").strip().lower() == "next":
+            ahead = 7
+        return now.date() + timedelta(days=ahead), "weekday"
+    return None
+
+
 def parse_time(text: str, now: datetime | None = None):
     """Resolve a spoken time to a datetime strictly after `now`.
 
@@ -298,18 +355,40 @@ def parse_time(text: str, now: datetime | None = None):
                     pass
             return now + timedelta(seconds=secs)
 
+    s = _HOUR_WORD.sub(lambda m: f"{m.group(1)} {_HOUR_WORDS[m.group(2).lower()]}", s)   # "half past six"
     clock = _find_clock(s)
     tomorrow = bool(_TOMORROW.search(s))
+    found_day = _find_day(s, now)                 # (date, "date"|"weekday") or None = today / tomorrow
+    day, kind = found_day if found_day else (None, "")
     if clock:
-        hour, minute, _ = clock
-        day = now.date() + timedelta(days=1 if tomorrow else 0)
-        target = datetime.combine(day, datetime.min.time(), tzinfo=now.tzinfo).replace(
-            hour=hour, minute=minute)
-        if target <= now:
-            target = datetime.combine(
-                target.date() + timedelta(days=1), datetime.min.time(), tzinfo=now.tzinfo
-            ).replace(hour=hour, minute=minute)
-        return target
+        hour, minute, _, explicit = clock
+
+        def at(d, h):
+            return datetime.combine(d, datetime.min.time(), tzinfo=now.tzinfo).replace(hour=h, minute=minute)
+
+        def first_after(d, step_days):
+            """Earliest of hour / hour+12 (when am/pm was not said) after now, from day d on."""
+            hours = [hour] if explicit or not 1 <= hour <= 12 else [hour % 12, hour % 12 + 12]
+            for _ in range(3):
+                ahead = [c for c in (at(d, h) for h in hours) if c > now]
+                if ahead:
+                    return min(ahead)
+                if not step_days:
+                    return None
+                d = d + timedelta(days=step_days)
+            return None
+
+        if day is not None:
+            # a weekday that already passed today means next week; an explicit date in the past is an error
+            target = first_after(day, 7 if kind == "weekday" else 0)
+            if target is None:
+                raise TimeParseError("That time has already passed.")
+            return target
+        if tomorrow:
+            return at(now.date() + timedelta(days=1), hour)
+        return first_after(now.date(), 1)           # "at 5" said at 4 pm means 5 pm today, not 5 am tomorrow
+    if day is not None:
+        return datetime.combine(day, datetime.min.time(), tzinfo=now.tzinfo).replace(hour=9)
     if tomorrow:
         # bare 'tomorrow' -> 9:00 the next day
         day = now.date() + timedelta(days=1)

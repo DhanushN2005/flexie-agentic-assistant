@@ -18,10 +18,10 @@ import importlib
 import logging
 import pkgutil
 import re
-import threading
 import sys
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 logger = logging.getLogger("Flexie.Features")
 

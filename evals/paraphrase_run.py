@@ -28,7 +28,7 @@ def main(argv=None) -> int:
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args(argv)
     router = IntentRouter()
-    rows = [json.loads(l) for l in Path(a.tasks).read_text(encoding="utf-8").splitlines() if l.strip()]
+    rows = [json.loads(ln) for ln in Path(a.tasks).read_text(encoding="utf-8").splitlines() if ln.strip()]
     from core.agent.gate import FUZZY_INTENTS, NEVER_AGENT_INTENTS, is_compound
     n = ok = wrong_conf = agent_zone = 0
     for r in rows:

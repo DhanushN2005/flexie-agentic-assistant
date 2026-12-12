@@ -359,8 +359,8 @@ def test_molecule_voice_command(monkeypatch):
     ("create a 3d molecule of paracetamol", "paracetamol"), ("show me the caffeine molecule in 3d", "caffeine"),
     ("3d structure of aspirin", "aspirin"), ("draw a glucose molecule", "glucose")])
 def test_molecule_routing(cmd, subject):
-    from core.router import IntentRouter
     from core.features.model3d import _molecule_subject
+    from core.router import IntentRouter
     assert IntentRouter().route(cmd)[0] == "model3d_molecule" and _molecule_subject(cmd) == subject
 
 
@@ -370,3 +370,28 @@ def test_window_part_edit_vs_desktop_window():
     assert model3d._NOT_3D.search("add a round window near the top") is None
     for desk in ("close the window", "minimize this window", "snap the chrome window left"):
         assert model3d.handle_contextual(o, desk) is None, desk
+
+
+def test_one_viewer_tab_follows_new_models_and_edits(tmp_path, monkeypatch):
+    """The first model opens a tab; later builds/edits update flexie_live.js so that tab switches; 'open it' forces a tab."""
+    import json
+    import webbrowser
+
+    from core.features import model3d as f
+    from core.modeling3d_viewer import publish_live
+    monkeypatch.setenv("FLEXIE_3D_AUTO_OPEN", "1")
+    monkeypatch.setattr(f, "_viewer_mode", lambda: "flexie")
+    monkeypatch.setattr(f, "_viewer_tab", {"opened": 0.0, "folder": ""})
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    for name in ("a", "b"):
+        (tmp_path / f"{name}.obj").write_text("o x\n", encoding="utf-8")
+        (tmp_path / f"{name}.html").write_text("<html></html>", encoding="utf-8")
+    assert f._open(str(tmp_path / "a.obj")) == "flexie" and len(opened) == 1
+    assert f._open(str(tmp_path / "b.obj")) == "reused" and len(opened) == 1          # same tab, no new one
+    live = (tmp_path / "flexie_live.js").read_text(encoding="utf-8")
+    data = json.loads(live.split("=", 1)[1].strip().rstrip(";"))
+    assert data["page"].endswith("/b.html") and data["v"] > 0
+    assert f._open(str(tmp_path / "a.obj"), new_tab=True) == "flexie" and len(opened) == 2
+    publish_live(str(tmp_path / "a.html"))
+    assert "/a.html" in (tmp_path / "flexie_live.js").read_text(encoding="utf-8")

@@ -1,8 +1,5 @@
 """Capability catalogue: complete, honest, and enforced."""
 import re
-import types
-
-import pytest
 
 from core.agent import catalogue as cat
 from core.agent.catalogue import CATALOGUE, Effect, effect_of, needs_confirmation, shortlist

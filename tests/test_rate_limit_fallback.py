@@ -1,6 +1,13 @@
 """Rate limit / outage fallback (core/security/rate_limiter.py). Live test 2026-12-08: a Groq 429 should park that model
 and move straight to the next provider; when every cloud model is parked, the local model answers."""
-from core.security.rate_limiter import BASE_COOLDOWN, MAX_COOLDOWN, FallbackState, TokenBucket, classify_error, retry_after
+from core.security.rate_limiter import (
+    BASE_COOLDOWN,
+    MAX_COOLDOWN,
+    FallbackState,
+    TokenBucket,
+    classify_error,
+    retry_after,
+)
 
 
 class FakeClock:

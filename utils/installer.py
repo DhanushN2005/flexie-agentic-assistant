@@ -79,8 +79,21 @@ def install_missing():
         return []
     missing = []
     for pkg in REQUIRED_PACKAGES:
-        if importlib.util.find_spec(_import_name(pkg)) is None:
+        try:
+            found = importlib.util.find_spec(_import_name(pkg)) is not None
+        except (ImportError, ValueError):     # "google.generativeai" with no "google" package at all
+            found = False
+        if not found:
             missing.append(pkg)
+
+    if len(missing) > 5:
+        # Nearly everything is missing: this is the wrong Python (e.g. another project's venv), not a few gaps.
+        # Downloading all of Flexie (torch included) into it would waste gigabytes, so stop and say what to do.
+        raise SystemExit(
+            f"[Installer] This Python ({sys.version.split()[0]} at {sys.executable}) does not have Flexie's "
+            f"packages ({len(missing)} missing, e.g. {', '.join(missing[:3])}).\n"
+            "It looks like the wrong environment. Leave it with 'deactivate' and run 'python main.py' with the Python "
+            "Flexie was installed into, or install deliberately with 'pip install -r requirements.txt'.")
 
     failed = []
     if missing:

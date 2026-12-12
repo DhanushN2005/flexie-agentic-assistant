@@ -49,6 +49,8 @@ def render() -> str:
     if n != 1:
         raise SystemExit("build.py: could not find the Content-Security-Policy block")
     html = _once(html, '<link rel="stylesheet" href="/static/panels.css">\n', "")
+    html = _once(html, '<link rel="stylesheet" href="/static/dash_extras.css">\n<link rel="manifest" href="/manifest.webmanifest">\n', "")
+    html = _once(html, '<script src="/static/dash_extras.js" defer></script>\n', "")
     html = _once(html, "<title>Flexie OS</title>", "<title>Flexie OS (demo)</title>\n" + EXTRA_HEAD)
     html = _once(html, "DEMO = /[?&]demo=1/.test(location.search);", "DEMO = true;   /* demo build: always sample data, never connects anywhere */")
     html = _once(html, "'/static/orb-thumb-'", "'static/orb-thumb-'")
@@ -61,6 +63,12 @@ def render() -> str:
     # a public demo must not carry the real owner's name: neutral sample identity and sample memory
     html = _once(html, '<i id="userI">DN</i><span id="userN">Dhanush N</span>', '<i id="userI">DU</i><span id="userN">Demo User</span>')
     html = _once(html, "text: 'Name is Dhanush'", "text: 'Name is Sam'")
+    html = _once(html, '<span id="wName">Dhanush</span>', '<span id="wName">Demo User</span>')
+    # the About page is the owner's profile on a real PC; the public demo shows a neutral sample profile
+    html = re.sub(r"https://github\.com/DhanushN2005[^\"]*", "https://github.com/", html)
+    html = html.replace("by Dhanush N:", "by its author:").replace("Dhanush N", "Demo User")
+    if "Dhanush" in html:
+        raise SystemExit("build.py: the owner's name is left in the demo")
     html = _once(html, '<script src="/static/panels.js" defer></script>\n','<script src="demo.js"></script>\n')
     return html
 

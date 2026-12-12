@@ -26,6 +26,10 @@ FUZZY_INTENTS = frozenset({
     "comm", "summarize", "memory", "memory_search", "take_note", "code_gen", "dev_explain", "file_op", "app_op",
     "browser_navigate", "play_youtube", "youtube", "media", "todo_list", "remind_me", "briefing", "daily_briefing",
 })
+# One request even when it contains "and" ("a 3d house with stairs and a red roof"): never split into steps.
+WHOLE_SENTENCE_INTENTS = frozenset({
+    "model3d_create", "model3d_edit", "model3d_molecule", "molecule3d", "model3d_open", "model3d_undo", "model3d_list",
+})
 # Intents that are always handled by their own exact handler.
 NEVER_AGENT_INTENTS = frozenset({
     "exit", "power", "mobile_mode", "mail_send_pending", "undo", "mode", "voice", "dictation_mode", "close_web_ui",
@@ -94,7 +98,7 @@ def should_use_agent(text: str, intent: str, confidence: float, is_subcommand: b
         return False, f"exact handler ({intent})"
     if intent in ("media", "youtube") and confidence >= 0.9 and _SIMPLE_CONTROL.match(t):
         return False, "exact simple control"            # one plain player/volume command: run it directly, no model, no second spoken summary
-    compound = is_compound(t)
+    compound = is_compound(t) and not (intent in WHOLE_SENTENCE_INTENTS and confidence >= EXACT_CONFIDENCE)
     fuzzy = confidence < EXACT_CONFIDENCE or intent in FUZZY_INTENTS
     if not (compound or fuzzy):
         return False, "exact keyword command"

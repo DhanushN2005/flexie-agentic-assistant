@@ -1471,3 +1471,63 @@ class TestEveryJobIntentIsRouted:
             except Exception:
                 pass  # later handlers may need a fuller orchestrator; only the routing matters here
         assert seen == ["job_fix", "fix_build"]
+
+
+def test_failing_file_is_the_module_the_test_imports(tmp_path):
+    """An assertion failure only shows the test file; the repair must target app.py, not the newest JS file."""
+    import os
+    import time
+
+    from core.jobs.verifier import extract_failing_file
+    (tmp_path / "app.py").write_text("from flask import Flask\napp = Flask(__name__)\n", encoding="utf-8")
+    (tmp_path / "test_app.py").write_text("from app import app\n\ndef test_x():\n    assert False\n", encoding="utf-8")
+    (tmp_path / "static").mkdir()
+    js = tmp_path / "static" / "app.js"
+    js.write_text("console.log(1)\n", encoding="utf-8")
+    later = time.time() + 60
+    os.utime(js, (later, later))                       # the UI file is the newest one
+    out = "test_app.py:4: AssertionError\nFAILED test_app.py::test_x - AssertionError"
+    assert extract_failing_file(out, str(tmp_path)) == "app.py"
+
+
+def test_builds_never_receive_a_web_search_summary_as_code(monkeypatch):
+    """Every model busy: a build gets "" (retry later), never Wikipedia/DDG prose written into a file."""
+    from core.brain import Brain
+    b = object.__new__(Brain)
+    monkeypatch.setattr(Brain, "_ddg_search", lambda self, p: "Here is what I found on the web...")
+    assert b._final_failure("write app.py", True, None, [], allow_search=False) == ""
+    assert "found on the web" in b._final_failure("what is python", True, None, [])     # chat keeps the fallback
+
+    from core.jobs.generator import _ask_code
+
+    class Old:                                    # a brain without the option still works
+        def ask(self, prompt, system_override=None):
+            return "code"
+    seen = {}
+
+    class New:
+        def ask(self, prompt, **kw):
+            seen.update(kw)
+            return "code"
+    assert _ask_code(Old(), "p", system_override="s") == "code"
+    assert _ask_code(New(), "p") == "code" and seen.get("allow_search") is False
+
+
+def test_resume_after_a_missing_package_reinstalls_dependencies(tmp_path):
+    """Resuming only the final smoke test failed with "No module named 'flask'" every time."""
+    from core.jobs.manager import JobManager
+    from core.jobs.models import BuildJob, JobPhase
+    mgr = JobManager.__new__(JobManager)
+    mgr._persist = lambda job: None
+    names = ["scaffold", "core_logic", "ui", "tests_and_lint", "verify_and_launch"]
+    job = BuildJob.__new__(BuildJob)
+    job.id, job.attempts, job.tokens_used, job.metadata = "j1", 0, 0, {}
+    job.phase_list = [JobPhase(name=n, status="done") for n in names]
+    job.phase_list[4].status = "failed"
+    job.current_phase = 4
+    job.error = "Smoke test failed: ModuleNotFoundError: No module named 'flask'"
+    assert mgr._reset_for_resume(job)
+    assert job.current_phase == 3 and [p.status for p in job.phase_list[3:]] == ["pending", "pending"]
+    job.error, job.current_phase = "Smoke test failed: port in use", 4      # other failures still resume in place
+    job.phase_list[3].status = "done"
+    assert mgr._reset_for_resume(job) and job.current_phase == 4

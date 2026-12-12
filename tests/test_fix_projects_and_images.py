@@ -210,3 +210,18 @@ def test_memory_answer_drops_junk_questions_and_echoes():
 def test_state_says_asleep_vs_listening():
     assert "asleep" in _orch(active=False).self_model.answer("are you listening")
     assert "idle and listening" in _orch(active=True).self_model.answer("are you listening")
+
+
+def test_a_build_never_finishes_with_a_planned_file_missing(tmp_path):
+    """Models busy for one file: it is retried after the wait; still busy -> the phase fails with 'resume build'."""
+    g = [c for n, c in vars(gen).items() if isinstance(c, type) and hasattr(c, "generate_all_files")][0]()
+    g.retry_pauses = (0.0,)
+    g.busy_retry_wait = 0.01
+    job = _job(tmp_path)
+    job.metadata["spec"] = _spec().to_dict()
+    code = "```js\nfunction a(){return 1}\nfunction b(){return 2}\nconsole.log(a()+b());\n```"
+    assert g.generate_all_files(job, _Brain([FALLBACK, FALLBACK, code]), None) is True       # recovered on the retry
+    job2 = _job(tmp_path / "b")
+    job2.metadata["spec"] = _spec().to_dict()
+    assert g.generate_all_files(job2, _Brain([FALLBACK] * 10), None) is False
+    assert "resume build" in job2.error

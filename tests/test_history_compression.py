@@ -91,10 +91,10 @@ def test_brain_build_messages_puts_summary_in_system_prompt(monkeypatch):
 def test_agent_history_text_keeps_early_facts():
     from core.agent import loop
 
-    class O:
+    class FakeOrch:
         def get_conversation_history(self, current_query=None, limit=None):
             return _long_history()
-    text = loop._history_text(O(), "q")
+    text = loop._history_text(FakeOrch(), "q")
     assert len(text) <= 2600 and "Priya" in text
 
 
