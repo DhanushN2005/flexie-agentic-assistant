@@ -102,7 +102,7 @@ def step_lint() -> dict:
     exe = shutil.which("ruff") or (str(Path(PY).parent / "ruff.exe") if (Path(PY).parent / "ruff.exe").exists() else None)
     if not exe:
         return {"name": "Lint (ruff)", "status": "skipped", "metrics": {}, "output": "ruff not installed"}
-    r = run([exe, "check", "."], 300)
+    r = run([exe, "check", ".", "--no-cache"], 300)          # a stale cache once hid a real lint error
     n = pct(r"Found (\d+) error", r["output"])
     return {"name": "Lint (ruff)", "status": "pass" if r["code"] == 0 else "fail", "metrics": {"errors": int(n or 0)}, **r}
 

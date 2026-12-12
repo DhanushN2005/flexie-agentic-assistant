@@ -21,6 +21,7 @@ def _brain(vector_store, hits):
             raise _Stop()
 
     b = Brain.__new__(Brain)
+    b._ask_local_engine = lambda *a, **k: None    # never wait on whatever local Ollama this machine has (or lacks)
     b.context_compiler = Comp()
     b.vector_store = vector_store
     b.memory_manager = SimpleNamespace(search=lambda *a, **k: hits)

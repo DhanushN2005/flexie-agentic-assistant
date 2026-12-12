@@ -139,6 +139,11 @@ def test_loop_blocks_ping_pong():
     brain = _Brain(a, b, a, b, a, b)
     orch = _Orch(brain)
     ran = []
-    tools = {n: Tool(n, "x", {}, (lambda n: lambda o, args: (ran.append(n), ToolResult(True, "r"))[1])(n)) for n in "ab"}
+    def recorder(name):
+        def fn(o, args):
+            ran.append(name)
+            return ToolResult(True, "r")
+        return fn
+    tools = {n: Tool(n, "x", {}, recorder(n)) for n in "ab"}
     r = run(orch, "go", tools=tools)
     assert r.status == "loop" and ran == ["a", "b", "a"]
